@@ -18,14 +18,14 @@ env:
   
   # Banco de Dados Supabase (PostgreSQL na Nuvem)
   - variable: DATABASE_URL
-    value: "postgresql://postgres.awjsdrvjwkxfasidqqxy:%3Fz3%3F6YLy7kBfuY%26@aws-1-us-west-2.pooler.supabase.com:6543/postgres"
+    secret: DATABASE_URL
     availability:
       - BUILD
       - RUNTIME
 
   # Chave secreta de autenticação NextAuth / Auth.js
   - variable: AUTH_SECRET
-    value: "f6c8d7e9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d0e1f2"
+    secret: AUTH_SECRET
     availability:
       - BUILD
       - RUNTIME
@@ -37,13 +37,13 @@ env:
       - RUNTIME
 
   - variable: NEXTAUTH_URL
-    value: "https://sistema-call--sistema-call.us-central1.hosted.app"
+    value: "https://edfinance.com.br"
     availability:
       - BUILD
       - RUNTIME
 
   - variable: AUTH_URL
-    value: "https://sistema-call--sistema-call.us-central1.hosted.app"
+    value: "https://edfinance.com.br"
     availability:
       - BUILD
       - RUNTIME
