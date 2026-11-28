@@ -45,6 +45,14 @@ export class BillingGatewayService {
     account: "CALL" | "PARTNER" = "CALL"
   ): Promise<GeneratedChargeResult & { isPaid?: boolean; status?: string }> {
     const cleanCpf = customer.cpf.replace(/\D/g, "");
+    const todayStr = new Date().toISOString().split("T")[0];
+    let sanitizedDueDate = invoice.dueDate;
+    if (sanitizedDueDate < todayStr) {
+      console.warn(
+        `[BillingGateway] Data de vencimento informada (${sanitizedDueDate}) é retroativa. Ajustando para hoje (${todayStr}) para conformidade Asaas.`
+      );
+      sanitizedDueDate = todayStr;
+    }
 
     // 1. Caso haja chave de API configurada para o Asaas (Sandbox ou Produção)
     if (AsaasService.isConfigured(account)) {
@@ -65,7 +73,7 @@ export class BillingGatewayService {
           customerId: asaasCustomer.id,
           billingType: invoice.billingType || "UNDEFINED",
           value: invoice.finalAmount,
-          dueDate: invoice.dueDate,
+          dueDate: sanitizedDueDate,
           description: invoice.description,
           externalReference: invoice.id,
           installmentCount: invoice.installmentCount,
@@ -135,8 +143,13 @@ export class BillingGatewayService {
           .where(eq(invoices.id, invoice.id));
 
         return result;
-      } catch (err) {
-        console.warn("[BillingGateway] Falha ao comunicar com Asaas. Utilizando gerador de contingência:", err);
+      } catch (err: any) {
+        console.error("[BillingGateway] Erro ao comunicar com Asaas:", err);
+        if (process.env.ASAAS_ENVIRONMENT === "production") {
+          throw new Error(
+            `Falha na sincronização oficial com Asaas: ${err?.message || "Não foi possível emitir a cobrança bancária."}`
+          );
+        }
       }
     }
 
@@ -226,12 +239,18 @@ export class BillingGatewayService {
           account
         );
 
+        const todayStr = new Date().toISOString().split("T")[0];
+        let sanitizedNextDueDate = subscription.nextDueDate;
+        if (sanitizedNextDueDate < todayStr) {
+          sanitizedNextDueDate = todayStr;
+        }
+
         const sub = await AsaasService.createSubscription(
           {
             customerId: asaasCustomer.id,
             billingType: "CREDIT_CARD",
             value: subscription.monthlyAmount,
-            nextDueDate: subscription.nextDueDate,
+            nextDueDate: sanitizedNextDueDate,
             cycle: "MONTHLY",
             description: subscription.description,
             externalReference: subscription.externalReference,

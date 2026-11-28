@@ -120,9 +120,13 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const [unifyWithExistingInvoices, setUnifyWithExistingInvoices] = useState<boolean>(true);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [dueDay, setDueDay] = useState<number>(10);
-  const [firstDate, setFirstDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
-  );
+  const [firstDate, setFirstDate] = useState<string>(() => {
+    const now = new Date();
+    // Se hoje já passou do dia 10, sugere por padrão o próximo ciclo de vencimento
+    const targetMonth = now.getDate() > 10 ? now.getMonth() + 1 : now.getMonth();
+    const d = new Date(now.getFullYear(), targetMonth, 10);
+    return d.toISOString().split("T")[0];
+  });
 
   const [student, setStudent] = useState({
     fullName: "",

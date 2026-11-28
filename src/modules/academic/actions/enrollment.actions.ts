@@ -470,6 +470,7 @@ export async function createEnrollmentAction(
       });
 
       const [startYear, startMonth] = data.firstInstallmentDate.split("-").map(Number);
+      const todayStr = new Date().toISOString().split("T")[0];
       const invoiceRecords = [];
 
       // =========================================================================
@@ -505,7 +506,12 @@ export async function createEnrollmentAction(
           const month = targetDate.getMonth() + 1;
           const dueDayFormatted = String(data.dueDay).padStart(2, "0");
           const monthFormatted = String(month).padStart(2, "0");
-          const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          let dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          if (dueDateString < todayStr) {
+            const safeDate = new Date();
+            safeDate.setDate(safeDate.getDate() + 3);
+            dueDateString = safeDate.toISOString().split("T")[0];
+          }
 
           invoiceRecords.push({
             id: crypto.randomUUID(),
@@ -577,7 +583,12 @@ export async function createEnrollmentAction(
           const month = targetDate.getMonth() + 1;
           const dueDayFormatted = String(data.dueDay).padStart(2, "0");
           const monthFormatted = String(month).padStart(2, "0");
-          const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          let dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          if (dueDateString < todayStr) {
+            const safeDate = new Date();
+            safeDate.setDate(safeDate.getDate() + 3);
+            dueDateString = safeDate.toISOString().split("T")[0];
+          }
 
           invoiceRecords.push({
             id: crypto.randomUUID(),
@@ -620,7 +631,12 @@ export async function createEnrollmentAction(
 
           const dueDayFormatted = String(data.dueDay).padStart(2, "0");
           const monthFormatted = String(month).padStart(2, "0");
-          const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          let dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          if (dueDateString < todayStr) {
+            const safeDate = new Date();
+            safeDate.setDate(safeDate.getDate() + 3);
+            dueDateString = safeDate.toISOString().split("T")[0];
+          }
 
           // Verifica se há fatura pendente de outro cursinho no mesmo mês/ano
           const existingInvoiceForMonth = existingPendingInvoices.find(
