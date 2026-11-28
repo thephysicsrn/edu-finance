@@ -16,6 +16,7 @@ import {
   Building,
   CheckCircle2,
   X,
+  Smartphone,
 } from "lucide-react";
 
 export interface GuardianAccessSheetData {
@@ -95,11 +96,25 @@ export function GuardianAccessSheet({
           <div className="flex items-center gap-2">
             <Button
               size="sm"
+              type="button"
+              onClick={() => {
+                const cleanPhone = data.guardian.phone.replace(/\D/g, "");
+                const msg = `Olá, ${data.guardian.fullName}! A matrícula do aluno ${data.student.fullName} foi confirmada com sucesso no Call Cursos.\n\nSeu acesso ao Portal do Responsável:\n🔗 Link: ${portalFullUrl}\n👤 E-mail: ${data.credentials.loginEmail}\n🔑 Senha provisória: ${data.credentials.initialPassword}\n\nNo portal você tem acesso ao carnê digital, boletos e PIX das mensalidades.`;
+                window.open(`https://wa.me/55${cleanPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+              }}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5 font-medium"
+            >
+              <Smartphone className="h-4 w-4" />
+              Enviar via WhatsApp
+            </Button>
+            <Button
+              size="sm"
+              type="button"
               onClick={handlePrint}
               className="bg-indigo-600 hover:bg-indigo-500 text-white gap-2 font-medium"
             >
               <Printer className="h-4 w-4" />
-              Imprimir Folha do Pai (A4)
+              Imprimir (A4)
             </Button>
             {onClose && (
               <button

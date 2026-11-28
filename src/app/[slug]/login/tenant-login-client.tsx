@@ -65,8 +65,11 @@ export function TenantLoginClient({ tenant }: TenantLoginClientProps) {
     }
   }
 
-  function setFastRole(role: "admin" | "secretaria" | "professor" | "pai") {
-    if (role === "admin") {
+  function setFastRole(role: "admin" | "secretaria" | "professor" | "pai" | "ti") {
+    if (role === "ti") {
+      setEmail("ti@edfinance.com.br");
+      setPassword("admin123");
+    } else if (role === "admin") {
       setEmail("admin@edufinance.com.br");
       setPassword("admin123");
     } else if (role === "secretaria") {
@@ -191,6 +194,13 @@ export function TenantLoginClient({ tenant }: TenantLoginClientProps) {
               Acesso Rápido de Testes (Demonstração)
             </p>
             <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setFastRole("ti")}
+                className="col-span-2 p-2 rounded-lg border border-blue-200 hover:border-blue-300 bg-blue-50/70 hover:bg-blue-100/80 font-bold text-[#0052ff] text-center transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                💻 Administrador de TI (DevOps)
+              </button>
               <button
                 type="button"
                 onClick={() => setFastRole("secretaria")}

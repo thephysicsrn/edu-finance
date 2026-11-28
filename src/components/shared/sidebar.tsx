@@ -15,6 +15,7 @@ import {
   LogOut,
   X,
   ShieldCheck,
+  Server,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EduFinanceLogo } from "@/components/shared/logo";
@@ -157,6 +158,22 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
                     ...(role === "ADMIN"
                       ? [{ name: "Relatório de Fluxo", href: "/financial/cashflow", icon: TrendingUp }]
                       : []),
+                  ],
+                },
+              ]
+            : []),
+          // Painel de TI e Infraestrutura EXCLUSIVO para o Administrador de TI (DevOps)
+          // Administradores comuns não têm acesso nem visualizam este menu
+          ...(user?.email === "ti@edfinance.com.br"
+            ? [
+                {
+                  category: "Infraestrutura & TI",
+                  items: [
+                    {
+                      name: "Painel de TI & Banco",
+                      href: "/admin/system-health",
+                      icon: Server,
+                    },
                   ],
                 },
               ]

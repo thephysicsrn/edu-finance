@@ -36,6 +36,9 @@ export const createEnrollmentSchema = z
 
     classId: z.string().uuid("Selecione uma turma válida"),
     
+    // Configuração de Faturamento e Gateway Asaas (Conta Call Principal vs Curso Parceiro)
+    billingGatewayAccount: z.enum(["CALL", "PARTNER"]).default("CALL"),
+    
     // Condições Comerciais, Taxa de Matrícula e Material Didático
     enrollmentFee: z.coerce.number().min(0, "Taxa de matrícula não pode ser negativa").default(250),
     materialFee: z.coerce.number().min(0, "Taxa de material não pode ser negativa").default(0),

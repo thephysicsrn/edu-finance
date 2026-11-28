@@ -1,3 +1,6 @@
+import * as dotenv from "dotenv";
+dotenv.config({ path: ".env.local" });
+
 import { db } from "./index";
 import {
   users,
@@ -56,6 +59,20 @@ async function main() {
     .onConflictDoUpdate({
       target: users.email,
       set: { role: "TEACHER" },
+    })
+    .returning();
+
+  const [tiUser] = await db
+    .insert(users)
+    .values({
+      name: "Administrador de TI (DevOps)",
+      email: "ti@edfinance.com.br",
+      passwordHash: await bcrypt.hash("admin123", 10),
+      role: "ADMIN",
+    })
+    .onConflictDoUpdate({
+      target: users.email,
+      set: { name: "Administrador de TI (DevOps)", role: "ADMIN" },
     })
     .returning();
 

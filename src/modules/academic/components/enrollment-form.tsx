@@ -28,6 +28,7 @@ import {
   FileText,
   KeyRound,
   BookOpen,
+  Mail,
 } from "lucide-react";
 import { EnrollmentReceipt, EnrollmentReceiptData } from "./enrollment-receipt";
 import {
@@ -90,6 +91,8 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const [selectedClassId, setSelectedClassId] = useState<string>(
     availableClasses[0]?.id || ""
   );
+  // Conta Asaas para Faturamento: CALL (Conta Principal) ou PARTNER (Conta Parceira)
+  const [billingGatewayAccount, setBillingGatewayAccount] = useState<"CALL" | "PARTNER">("CALL");
   const [enrollmentFee, setEnrollmentFee] = useState<number>(250);
   const [materialFee, setMaterialFee] = useState<number>(300);
   const [materialPaymentMode, setMaterialPaymentMode] = useState<
@@ -223,6 +226,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     try {
       const response = await createEnrollmentAction({
         classId: selectedClassId,
+        billingGatewayAccount,
         enrollmentFee,
         materialFee,
         materialInstallments: durationMonths,
@@ -767,6 +771,94 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
+            {/* Bloco de Destino do Faturamento: Call Cursos Isolados vs Curso Parceiro */}
+            <div className="p-4 rounded-xl border border-slate-200 bg-gradient-to-r from-slate-50 via-indigo-50/20 to-slate-50 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="h-4 w-4 text-indigo-600" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Origem do Faturamento & Conta Asaas
+                  </span>
+                </div>
+                <Badge
+                  variant={billingGatewayAccount === "CALL" ? "default" : "secondary"}
+                  className={billingGatewayAccount === "CALL" ? "bg-indigo-600 text-white" : "bg-amber-100 text-amber-800 border-amber-300"}
+                >
+                  {billingGatewayAccount === "CALL" ? "✓ Conta Principal (Call Cursos)" : "✓ Conta Parceiro (API Externa)"}
+                </Badge>
+              </div>
+
+              <p className="text-xs text-slate-600">
+                Selecione a conta e chave de API do Asaas onde a taxa de matrícula, material didático e todas as mensalidades deste aluno serão faturadas:
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {/* Opção 1: Call Cursos Isolados */}
+                <div
+                  onClick={() => setBillingGatewayAccount("CALL")}
+                  className={`relative flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    billingGatewayAccount === "CALL"
+                      ? "border-indigo-600 bg-white ring-2 ring-indigo-500/20 shadow-xs"
+                      : "border-slate-200 bg-white/70 hover:bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    id="accountCall"
+                    name="billingGatewayAccountRadio"
+                    checked={billingGatewayAccount === "CALL"}
+                    onChange={() => setBillingGatewayAccount("CALL")}
+                    className="mt-0.5 h-4 w-4 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <label htmlFor="accountCall" className="space-y-1 cursor-pointer">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">
+                        Call Cursos Isolados
+                      </span>
+                      <span className="text-[10px] bg-indigo-50 text-indigo-700 font-semibold px-1.5 py-0.5 rounded border border-indigo-200">
+                        Principal
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      Fatura via API Asaas do Call. Todas as cobranças (mensalidades, taxa e material) são geradas na conta bancária oficial do Call.
+                    </p>
+                  </label>
+                </div>
+
+                {/* Opção 2: Curso Parceiro */}
+                <div
+                  onClick={() => setBillingGatewayAccount("PARTNER")}
+                  className={`relative flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    billingGatewayAccount === "PARTNER"
+                      ? "border-amber-600 bg-white ring-2 ring-amber-500/20 shadow-xs"
+                      : "border-slate-200 bg-white/70 hover:bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    id="accountPartner"
+                    name="billingGatewayAccountRadio"
+                    checked={billingGatewayAccount === "PARTNER"}
+                    onChange={() => setBillingGatewayAccount("PARTNER")}
+                    className="mt-0.5 h-4 w-4 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                  />
+                  <label htmlFor="accountPartner" className="space-y-1 cursor-pointer">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">
+                        Curso Parceiro / Instituição Parceira
+                      </span>
+                      <span className="text-[10px] bg-amber-50 text-amber-800 font-semibold px-1.5 py-0.5 rounded border border-amber-200">
+                        API Parceira
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      Fatura via API Asaas Parceira dedicada. As mensalidades e materiais são roteados automaticamente para a conta do parceiro.
+                    </p>
+                  </label>
+                </div>
+              </div>
+            </div>
+
             {/* Linha 1: Turma, Vencimento e Início */}
             <div className="grid gap-4 md:grid-cols-4">
               <div className="md:col-span-2">
@@ -1187,6 +1279,15 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 )}
               </div>
             )}
+
+            {/* Aviso de Confirmação e Acesso por E-mail */}
+            <div className="p-3 bg-emerald-50/90 rounded-xl border border-emerald-200 flex items-start gap-2.5 text-left">
+              <Mail className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
+              <div className="text-xs text-emerald-900 leading-snug">
+                <span className="font-bold block">E-mail de Confirmação & Acesso Enviado!</span>
+                O responsável recebeu a confirmação da matrícula, login e senha provisória no e-mail para acessar o portal e consultar os boletos.
+              </div>
+            </div>
 
             {/* BOTÕES PARA IMPRIMIR FOLHA DO PAI E COMPROVANTE DIRETO */}
             <div className="pt-2 border-t border-slate-100 space-y-2">

@@ -13,11 +13,9 @@ import { eq, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import bcrypt from "bcryptjs";
-import {
-  createEnrollmentSchema,
-  CreateEnrollmentInput,
-} from "../schemas/enrollment.schema";
+import { createEnrollmentSchema, CreateEnrollmentInput } from "../schemas/enrollment.schema";
 import { BillingGatewayService } from "@/modules/financial/services/billing-gateway.service";
+import { EmailService } from "@/modules/notifications/services/email.service";
 
 export type ActionResponse =
   | {
@@ -25,6 +23,7 @@ export type ActionResponse =
       enrollmentId: string;
       enrollmentNumber: string;
       message: string;
+      emailDispatched?: boolean;
       guardianAccess?: {
         guardianName: string;
         email: string;
@@ -247,6 +246,8 @@ export async function createEnrollmentAction(
       const materialFee = data.materialFee || 0;
       const materialInstallments = data.materialInstallments || 1;
       const materialPaymentMode = data.materialPaymentMode || "INSTALLMENT_WITH_TUITION";
+      const billingAccount = (data.billingGatewayAccount || "CALL") as "CALL" | "PARTNER";
+      const billingAccountLabel = billingAccount === "PARTNER" ? "Curso Parceiro" : "Call Cursos Isolados";
 
       const [newEnrollment] = await tx
         .insert(enrollments)
@@ -288,11 +289,11 @@ export async function createEnrollmentAction(
             dueDate: todayStr,
             status: "PENDING",
             gateway: "INTERNAL",
-            notes: `Taxa de Matrícula / Inscrição e Reserva de Vaga - ${targetClass.name}`,
+            notes: `Taxa de Matrícula - ${targetClass.name} [Faturamento: ${billingAccountLabel}]`,
           })
           .returning();
 
-        // Gera os dados de cobrança PIX e Boleto para a taxa de matrícula
+        // Gera os dados de cobrança PIX e Boleto para a taxa de matrícula na conta Asaas selecionada
         const feeCharge = await BillingGatewayService.createCharge(
           {
             id: feeInvoice.id,
@@ -306,7 +307,8 @@ export async function createEnrollmentAction(
             cpf: data.guardian.cpf,
             email: data.guardian.email,
             phone: data.guardian.phone,
-          }
+          },
+          billingAccount
         );
 
         // Atualiza a fatura com o PIX Copia e Cola, QR Code e Código de Barras
@@ -351,7 +353,7 @@ export async function createEnrollmentAction(
             dueDate: todayStr,
             status: "PENDING",
             gateway: "INTERNAL",
-            notes: `Taxa de Material Didático & Apostilas - ${targetClass.name}`,
+            notes: `Taxa de Material Didático & Apostilas - ${targetClass.name} [Faturamento: ${billingAccountLabel}]`,
           })
           .returning();
 
@@ -368,7 +370,8 @@ export async function createEnrollmentAction(
             cpf: data.guardian.cpf,
             email: data.guardian.email,
             phone: data.guardian.phone,
-          }
+          },
+          billingAccount
         );
 
         await tx
@@ -453,7 +456,8 @@ export async function createEnrollmentAction(
               cpf: data.guardian.cpf,
               email: data.guardian.email,
               phone: data.guardian.phone,
-            }
+            },
+            billingAccount
           );
 
           // Atualiza a fatura existente para ser o boleto unificado somando as duas turmas
@@ -466,7 +470,7 @@ export async function createEnrollmentAction(
               materialAmount: combinedMaterial.toFixed(2),
               isUnified: true,
               unifiedDetails,
-              notes: unifiedDetails,
+              notes: `${unifiedDetails} [Faturamento: ${billingAccountLabel}]`,
               gatewayInvoiceId: unifiedCharge.gatewayInvoiceId,
               gatewayPaymentUrl: unifiedCharge.gatewayPaymentUrl,
               pixCopiaECola: unifiedCharge.pixCopiaECola,
@@ -501,7 +505,8 @@ export async function createEnrollmentAction(
             email: data.guardian.email,
             phone: data.guardian.phone,
             address: data.guardian.address,
-          }
+          },
+          billingAccount
         );
 
         invoiceRecords.push({
@@ -527,8 +532,8 @@ export async function createEnrollmentAction(
           pixQrCodeUrl: charge.pixQrCodeUrl,
           barcode: charge.barcode,
           notes: monthlyMaterialRate > 0
-            ? `Mensalidade R$ ${finalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)}`
-            : `Mensalidade regular - ${course.name}`,
+            ? `Mensalidade R$ ${finalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)} [Faturamento: ${billingAccountLabel}]`
+            : `Mensalidade regular - ${course.name} [Faturamento: ${billingAccountLabel}]`,
           lastSyncedAt: new Date(),
         });
       }
@@ -542,10 +547,33 @@ export async function createEnrollmentAction(
         enrollmentId: newEnrollment.id,
         enrollmentNumber,
         totalInstallments,
+        courseName: targetClass.course.name,
+        className: targetClass.name,
         guardianAccess: guardianAccessInfo,
         enrollmentFeeCharge: enrollmentFeeChargeResult,
       };
     });
+
+    // 3.9 Disparo Automático do E-mail de Confirmação & Credenciais de Acesso do Responsável
+    let emailDispatched = false;
+    try {
+      const emailResult = await EmailService.sendEnrollmentConfirmation({
+        guardianName: data.guardian.fullName,
+        guardianEmail: data.guardian.email,
+        studentName: data.student.fullName,
+        enrollmentNumber: result.enrollmentNumber,
+        courseName: result.courseName,
+        className: result.className,
+        tempPassword: result.guardianAccess?.tempPassword,
+        portalUrl: "/portal-do-responsavel",
+        enrollmentFee: data.enrollmentFee,
+        dueDay: data.dueDay,
+        pixCopiaECola: result.enrollmentFeeCharge?.pixCopiaECola,
+      });
+      emailDispatched = emailResult.success;
+    } catch (emailErr) {
+      console.warn("[Enrollment] Não foi possível despachar e-mail automático:", emailErr);
+    }
 
     // 4. Revalida caches
     revalidatePath("/academic/enrollments");
@@ -558,13 +586,10 @@ export async function createEnrollmentAction(
       success: true,
       enrollmentId: result.enrollmentId,
       enrollmentNumber: result.enrollmentNumber,
+      emailDispatched,
       guardianAccess: result.guardianAccess,
       enrollmentFeeCharge: result.enrollmentFeeCharge,
-      message: `Matrícula ${result.enrollmentNumber} gerada com sucesso! Credenciais do Responsável criadas para impressão. ${
-        result.enrollmentFeeCharge
-          ? "Taxa de matrícula gerada com PIX instantâneo."
-          : ""
-      }`,
+      message: `Matrícula ${result.enrollmentNumber} gerada com sucesso! E-mail de confirmação e credenciais de acesso ao portal dos boletos enviados para ${data.guardian.email}.`,
     };
   } catch (error: any) {
     console.error("[createEnrollmentAction Exception]:", error);

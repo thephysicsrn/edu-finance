@@ -14,7 +14,7 @@ export interface ChargeCustomerInfo {
 }
 
 export interface GeneratedChargeResult {
-  gateway: "ASAAS" | "ASAAS_SIMULATED";
+  gateway: "ASAAS" | "ASAAS_CALL" | "ASAAS_PARTNER" | "ASAAS_SIMULATED" | "ASAAS_CALL_SIMULATED" | "ASAAS_PARTNER_SIMULATED" | string;
   gatewayInvoiceId: string;
   gatewayPaymentUrl: string;
   pixCopiaECola: string;
@@ -37,12 +37,13 @@ export class BillingGatewayService {
       dueDate: string;
       invoiceType: "ENROLLMENT_FEE" | "TUITION" | "MATERIAL" | "RENEGOTIATION";
     },
-    customer: ChargeCustomerInfo
+    customer: ChargeCustomerInfo,
+    account: "CALL" | "PARTNER" = "CALL"
   ): Promise<GeneratedChargeResult> {
     const cleanCpf = customer.cpf.replace(/\D/g, "");
 
     // 1. Caso haja chave de API configurada para o Asaas (Sandbox ou Produção)
-    if (AsaasService.isConfigured()) {
+    if (AsaasService.isConfigured(account)) {
       try {
         // 1.1 Localiza ou cadastra o pagador no Asaas
         const asaasCustomer = await AsaasService.findOrCreateCustomer({
@@ -53,7 +54,7 @@ export class BillingGatewayService {
           address: customer.address,
           postalCode: customer.postalCode,
           externalReference: customer.cpf,
-        });
+        }, account);
 
         // 1.2 Emite a cobrança no Asaas com PIX + Boleto
         const payment = await AsaasService.createPayment({
@@ -65,13 +66,13 @@ export class BillingGatewayService {
           externalReference: invoice.id,
           fine: { value: 2.0 },
           interest: { value: 1.0 },
-        });
+        }, account);
 
         // 1.3 Busca os dados de QR Code PIX
         let pixCopiaECola = "";
         let pixQrCodeUrl = "";
         try {
-          const pix = await AsaasService.getPixQrCode(payment.id);
+          const pix = await AsaasService.getPixQrCode(payment.id, account);
           pixCopiaECola = pix.payload;
           pixQrCodeUrl = pix.encodedImage
             ? `data:image/png;base64,${pix.encodedImage}`
@@ -83,14 +84,16 @@ export class BillingGatewayService {
         // 1.4 Busca linha digitável do boleto
         let barcode = "";
         try {
-          const idField = await AsaasService.getIdentificationField(payment.id);
+          const idField = await AsaasService.getIdentificationField(payment.id, account);
           barcode = idField.identificationField || idField.barCode;
         } catch (barErr) {
           console.warn("[BillingGateway] Não foi possível obter código de barras do Asaas:", barErr);
         }
 
+        const gatewayTag = account === "PARTNER" ? "ASAAS_PARTNER" : "ASAAS_CALL";
+
         const result: GeneratedChargeResult = {
-          gateway: "ASAAS",
+          gateway: gatewayTag,
           gatewayInvoiceId: payment.id,
           gatewayPaymentUrl: payment.invoiceUrl || payment.bankSlipUrl || "",
           pixCopiaECola,
@@ -102,7 +105,7 @@ export class BillingGatewayService {
         await db
           .update(invoices)
           .set({
-            gateway: "ASAAS",
+            gateway: gatewayTag,
             gatewayInvoiceId: result.gatewayInvoiceId,
             gatewayPaymentUrl: result.gatewayPaymentUrl,
             pixCopiaECola: result.pixCopiaECola,
@@ -137,9 +140,11 @@ export class BillingGatewayService {
       1000000000 + Math.random() * 9000000000
     )}`;
 
+    const simGatewayTag = account === "PARTNER" ? "ASAAS_PARTNER_SIMULATED" : "ASAAS_SIMULATED";
+
     const result: GeneratedChargeResult = {
-      gateway: "ASAAS_SIMULATED",
-      gatewayInvoiceId: `ASAAS_SIM_${Date.now()}_${txid.slice(0, 8)}`,
+      gateway: simGatewayTag,
+      gatewayInvoiceId: `${simGatewayTag}_${Date.now()}_${txid.slice(0, 8)}`,
       gatewayPaymentUrl: `https://faturas.cursinhopro.com.br/pay/${invoice.id}`,
       pixCopiaECola,
       pixQrCodeUrl,
@@ -149,7 +154,7 @@ export class BillingGatewayService {
     await db
       .update(invoices)
       .set({
-        gateway: "ASAAS_SIMULATED",
+        gateway: simGatewayTag,
         gatewayInvoiceId: result.gatewayInvoiceId,
         gatewayPaymentUrl: result.gatewayPaymentUrl,
         pixCopiaECola: result.pixCopiaECola,
@@ -309,9 +314,11 @@ export class BillingGatewayService {
     for (const inv of targetInvoices) {
       if (!inv.gatewayInvoiceId) continue;
 
-      if (AsaasService.isConfigured() && inv.gatewayInvoiceId.startsWith("pay_")) {
+      const account: "CALL" | "PARTNER" = inv.gateway?.includes("PARTNER") ? "PARTNER" : "CALL";
+
+      if (AsaasService.isConfigured(account) && inv.gatewayInvoiceId.startsWith("pay_")) {
         try {
-          const asaasPayment = await AsaasService.getPayment(inv.gatewayInvoiceId);
+          const asaasPayment = await AsaasService.getPayment(inv.gatewayInvoiceId, account);
           if (!asaasPayment) continue;
 
           const asaasStatus = asaasPayment.status?.toUpperCase();

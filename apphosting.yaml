@@ -16,7 +16,7 @@ env:
     availability:
       - RUNTIME
   
-  # Banco de Dados Supabase (PostgreSQL na Nuvem)
+  # Banco de Dados Render (PostgreSQL Gerenciado 24/7)
   - variable: DATABASE_URL
     secret: DATABASE_URL
     availability:
@@ -57,4 +57,11 @@ env:
   - variable: ASAAS_ENVIRONMENT
     value: "sandbox"
     availability:
+      - RUNTIME
+
+  # Resend API Key para E-mails Transacionais de Matrícula e Acesso aos Boletos
+  - variable: RESEND_API_KEY
+    secret: RESEND_API_KEY
+    availability:
+      - BUILD
       - RUNTIME

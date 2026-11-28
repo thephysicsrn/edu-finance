@@ -29,6 +29,7 @@ export interface AsaasCustomerResponse {
 }
 
 export type AsaasBillingType = "BOLETO" | "PIX" | "CREDIT_CARD" | "UNDEFINED";
+export type AsaasAccount = "CALL" | "PARTNER";
 
 export interface AsaasCreatePaymentInput {
   customerId: string;
@@ -87,26 +88,44 @@ export class AsaasService {
     return "https://sandbox.asaas.com/api/v3";
   }
 
-  private static get apiKey(): string {
-    return process.env.ASAAS_API_KEY || "";
+  public static getApiKey(account: AsaasAccount = "CALL"): string {
+    if (account === "PARTNER") {
+      return (
+        process.env.ASAAS_PARTNER_API_KEY ||
+        process.env.ASAAS_API_KEY ||
+        ""
+      );
+    }
+    return (
+      process.env.ASAAS_CALL_API_KEY ||
+      process.env.ASAAS_API_KEY ||
+      ""
+    );
   }
 
-  public static isConfigured(): boolean {
-    return Boolean(this.apiKey && this.apiKey.trim().length > 10);
+  public static isConfigured(account: AsaasAccount = "CALL"): boolean {
+    const key = this.getApiKey(account);
+    return Boolean(key && key.trim().length > 10);
   }
 
   /**
    * Helper privado para chamadas autenticadas na API v3 do Asaas
    */
-  private static async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    if (!this.isConfigured()) {
-      throw new Error("Chave ASAAS_API_KEY não configurada no ambiente.");
+  private static async request<T>(
+    endpoint: string,
+    options: RequestInit = {},
+    account: AsaasAccount = "CALL"
+  ): Promise<T> {
+    if (!this.isConfigured(account)) {
+      throw new Error(
+        `Chave ${account === "PARTNER" ? "ASAAS_PARTNER_API_KEY" : "ASAAS_CALL_API_KEY"} não configurada no ambiente.`
+      );
     }
 
     const url = `${this.baseUrl}${endpoint}`;
     const headers = {
       "Content-Type": "application/json",
-      access_token: this.apiKey,
+      access_token: this.getApiKey(account),
       ...options.headers,
     };
 
@@ -131,13 +150,18 @@ export class AsaasService {
   /**
    * 1. Consulta ou Cadastra Cliente no Asaas por CPF/CNPJ
    */
-  static async findOrCreateCustomer(input: AsaasCustomerInput): Promise<AsaasCustomerResponse> {
+  static async findOrCreateCustomer(
+    input: AsaasCustomerInput,
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasCustomerResponse> {
     const cleanCpf = input.cpfCnpj.replace(/\D/g, "");
 
     // Busca cliente existente por CPF
     try {
       const searchRes = await this.request<{ data: AsaasCustomerResponse[] }>(
-        `/customers?cpfCnpj=${cleanCpf}`
+        `/customers?cpfCnpj=${cleanCpf}`,
+        {},
+        account
       );
 
       if (searchRes.data && searchRes.data.length > 0) {
@@ -148,84 +172,118 @@ export class AsaasService {
     }
 
     // Se não existir, cria novo cliente
-    return await this.request<AsaasCustomerResponse>("/customers", {
-      method: "POST",
-      body: JSON.stringify({
-        name: input.name,
-        cpfCnpj: cleanCpf,
-        email: input.email || undefined,
-        phone: input.phone || undefined,
-        mobilePhone: input.mobilePhone || input.phone || undefined,
-        address: input.address || undefined,
-        postalCode: input.postalCode ? input.postalCode.replace(/\D/g, "") : undefined,
-        externalReference: input.externalReference || undefined,
-        notificationDisabled: false, // Envia e-mail/SMS automático de cobrança
-      }),
-    });
+    return await this.request<AsaasCustomerResponse>(
+      "/customers",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name: input.name,
+          cpfCnpj: cleanCpf,
+          email: input.email || undefined,
+          phone: input.phone || undefined,
+          mobilePhone: input.mobilePhone || input.phone || undefined,
+          address: input.address || undefined,
+          postalCode: input.postalCode ? input.postalCode.replace(/\D/g, "") : undefined,
+          externalReference: input.externalReference || undefined,
+          notificationDisabled: false, // Envia e-mail/SMS automático de cobrança
+        }),
+      },
+      account
+    );
   }
 
   /**
    * 2. Cria Cobrança (Boleto + PIX ou Cartão)
    */
-  static async createPayment(input: AsaasCreatePaymentInput): Promise<AsaasPaymentResponse> {
-    return await this.request<AsaasPaymentResponse>("/payments", {
-      method: "POST",
-      body: JSON.stringify({
-        customer: input.customerId,
-        billingType: input.billingType || "UNDEFINED",
-        value: input.value,
-        dueDate: input.dueDate,
-        description: input.description,
-        externalReference: input.externalReference,
-        postalService: false,
-        fine: input.fine || { value: 2.0 }, // 2% de multa padrão por atraso
-        interest: input.interest || { value: 1.0 }, // 1% de juros ao mês
-        discount: input.discount || undefined,
-      }),
-    });
+  static async createPayment(
+    input: AsaasCreatePaymentInput,
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasPaymentResponse> {
+    return await this.request<AsaasPaymentResponse>(
+      "/payments",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          customer: input.customerId,
+          billingType: input.billingType || "UNDEFINED",
+          value: input.value,
+          dueDate: input.dueDate,
+          description: input.description,
+          externalReference: input.externalReference,
+          postalService: false,
+          fine: input.fine || { value: 2.0 }, // 2% de multa padrão por atraso
+          interest: input.interest || { value: 1.0 }, // 1% de juros ao mês
+          discount: input.discount || undefined,
+        }),
+      },
+      account
+    );
   }
 
   /**
    * 3. Busca QR Code e Linha Copia e Cola do PIX para uma cobrança
    */
-  static async getPixQrCode(paymentId: string): Promise<AsaasPixQrCodeResponse> {
-    return await this.request<AsaasPixQrCodeResponse>(`/payments/${paymentId}/pixQrCode`);
+  static async getPixQrCode(
+    paymentId: string,
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasPixQrCodeResponse> {
+    return await this.request<AsaasPixQrCodeResponse>(
+      `/payments/${paymentId}/pixQrCode`,
+      {},
+      account
+    );
   }
 
   /**
    * 4. Busca Código de Barras e Linha Digitável do Boleto
    */
-  static async getIdentificationField(paymentId: string): Promise<AsaasIdentificationFieldResponse> {
+  static async getIdentificationField(
+    paymentId: string,
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasIdentificationFieldResponse> {
     return await this.request<AsaasIdentificationFieldResponse>(
-      `/payments/${paymentId}/identificationField`
+      `/payments/${paymentId}/identificationField`,
+      {},
+      account
     );
   }
 
   /**
    * 5. Cancela uma cobrança no Asaas
    */
-  static async deletePayment(paymentId: string): Promise<{ deleted: boolean; id: string }> {
-    return await this.request<{ deleted: boolean; id: string }>(`/payments/${paymentId}`, {
-      method: "DELETE",
-    });
+  static async deletePayment(
+    paymentId: string,
+    account: AsaasAccount = "CALL"
+  ): Promise<{ deleted: boolean; id: string }> {
+    return await this.request<{ deleted: boolean; id: string }>(
+      `/payments/${paymentId}`,
+      { method: "DELETE" },
+      account
+    );
   }
 
   /**
    * 6. Busca detalhes de uma cobrança no Asaas por ID (pay_...)
    */
-  static async getPayment(paymentId: string): Promise<AsaasPaymentResponse> {
-    return await this.request<AsaasPaymentResponse>(`/payments/${paymentId}`);
+  static async getPayment(
+    paymentId: string,
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasPaymentResponse> {
+    return await this.request<AsaasPaymentResponse>(`/payments/${paymentId}`, {}, account);
   }
 
   /**
    * 7. Consulta cobranças filtradas por externalReference ou status
    */
-  static async listPayments(params: {
-    customer?: string;
-    externalReference?: string;
-    status?: string;
-    limit?: number;
-  }): Promise<{ data: AsaasPaymentResponse[]; totalCount: number; hasMore: boolean }> {
+  static async listPayments(
+    params: {
+      customer?: string;
+      externalReference?: string;
+      status?: string;
+      limit?: number;
+    },
+    account: AsaasAccount = "CALL"
+  ): Promise<{ data: AsaasPaymentResponse[]; totalCount: number; hasMore: boolean }> {
     const query = new URLSearchParams();
     if (params.customer) query.set("customer", params.customer);
     if (params.externalReference) query.set("externalReference", params.externalReference);
@@ -233,7 +291,11 @@ export class AsaasService {
     if (params.limit) query.set("limit", String(params.limit));
 
     const endpoint = `/payments?${query.toString()}`;
-    return await this.request<{ data: AsaasPaymentResponse[]; totalCount: number; hasMore: boolean }>(endpoint);
+    return await this.request<{ data: AsaasPaymentResponse[]; totalCount: number; hasMore: boolean }>(
+      endpoint,
+      {},
+      account
+    );
   }
 
   /**
@@ -246,17 +308,22 @@ export class AsaasService {
       paymentDate?: string;
       value: number;
       notifyCustomer?: boolean;
-    }
+    },
+    account: AsaasAccount = "CALL"
   ): Promise<AsaasPaymentResponse> {
     const todayStr = new Date().toISOString().split("T")[0];
-    return await this.request<AsaasPaymentResponse>(`/payments/${paymentId}/receiveInCash`, {
-      method: "POST",
-      body: JSON.stringify({
-        paymentDate: input.paymentDate || todayStr,
-        value: input.value,
-        notifyCustomer: input.notifyCustomer ?? false,
-      }),
-    });
+    return await this.request<AsaasPaymentResponse>(
+      `/payments/${paymentId}/receiveInCash`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          paymentDate: input.paymentDate || todayStr,
+          value: input.value,
+          notifyCustomer: input.notifyCustomer ?? false,
+        }),
+      },
+      account
+    );
   }
 }
 
