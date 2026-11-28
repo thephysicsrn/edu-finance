@@ -177,8 +177,11 @@ export async function createEnrollmentAction(
       }
 
       // Geração Automática das Credenciais de Acesso do Pai / Responsável
+      const currentYear = new Date().getFullYear();
+      const codeSalt = Math.floor(1000 + Math.random() * 9000);
       const guardianEmail = data.guardian.email.trim().toLowerCase();
-      const tempPassword = `Pais@${Math.floor(1000 + Math.random() * 9000)}`;
+      // Senha padronizada com o sufixo da matrícula (ex: Pais@9719) para perfeita sincronia com a Folha de Acesso
+      const tempPassword = `Pais@${codeSalt}`;
       const passwordHash = await bcrypt.hash(tempPassword, 10);
 
       const existingUser = await tx.query.users.findFirst({
@@ -269,8 +272,6 @@ export async function createEnrollmentAction(
       }
 
       // 3.5. Criação do(s) Registro(s) de Matrícula (Suporte a múltiplos cursos)
-      const currentYear = new Date().getFullYear();
-      const codeSalt = Math.floor(1000 + Math.random() * 9000);
       const hasEnrollmentFee = data.enrollmentFee > 0;
       const materialFee = data.materialFee || 0;
       const materialInstallments = data.materialInstallments || 1;
