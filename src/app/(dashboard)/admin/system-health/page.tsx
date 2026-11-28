@@ -18,8 +18,9 @@ export default async function SystemHealthPage() {
     redirect("/login");
   }
 
-  // Apenas o Administrador de TI possui acesso a este painel. Administradores comuns não têm acesso.
-  if (session.user.email !== "ti@edfinance.com.br") {
+  // Apenas a equipe de TI possui acesso a este painel (contato@edugrad.com.br ou ti@edfinance.com.br)
+  const isTiUser = session.user.email === "contato@edugrad.com.br" || session.user.email === "ti@edfinance.com.br";
+  if (!isTiUser) {
     redirect("/dashboard");
   }
 

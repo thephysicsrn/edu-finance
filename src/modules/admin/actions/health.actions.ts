@@ -64,7 +64,8 @@ export async function getSystemHealthAction(): Promise<SystemHealthData> {
   const session = await auth();
 
   // Segurança Restrita: O administrador comum NÃO pode ter acesso às informações de TI
-  if (session?.user?.email !== "ti@edfinance.com.br") {
+  const isTiUser = session?.user?.email === "contato@edugrad.com.br" || session?.user?.email === "ti@edfinance.com.br";
+  if (!isTiUser) {
     throw new Error("Acesso negado: apenas o Administrador de TI possui permissão para acessar diagnósticos.");
   }
 
@@ -284,7 +285,8 @@ export async function runDatabasePingAction(): Promise<{
   message: string;
 }> {
   const session = await auth();
-  if (session?.user?.email !== "ti@edfinance.com.br") {
+  const isTiUser = session?.user?.email === "contato@edugrad.com.br" || session?.user?.email === "ti@edfinance.com.br";
+  if (!isTiUser) {
     return {
       success: false,
       latencyMs: -1,

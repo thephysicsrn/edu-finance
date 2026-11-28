@@ -153,9 +153,9 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
                 },
               ]
             : []),
-          // Painel de TI e Infraestrutura EXCLUSIVO para o Administrador de TI (DevOps)
+          // Painel de TI e Infraestrutura EXCLUSIVO para o Administrador de TI (contato@edugrad.com.br)
           // Administradores comuns não têm acesso nem visualizam este menu
-          ...(user?.email === "ti@edfinance.com.br"
+          ...(user?.email === "contato@edugrad.com.br" || user?.email === "ti@edfinance.com.br"
             ? [
                 {
                   category: "Infraestrutura & TI",

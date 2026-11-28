@@ -122,7 +122,7 @@ export async function getSystemNotificationsAction(): Promise<{
       type: "info",
       timestamp: new Date().toISOString(),
       timeAgo: "Operante",
-      href: session?.user?.email === "ti@edfinance.com.br" ? "/admin/system-health" : "/dashboard",
+      href: (session?.user?.email === "contato@edugrad.com.br" || session?.user?.email === "ti@edfinance.com.br") ? "/admin/system-health" : "/dashboard",
     });
 
     return {
