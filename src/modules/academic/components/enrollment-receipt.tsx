@@ -47,6 +47,7 @@ export interface EnrollmentReceiptData {
     discountAmount: number;
     dueDay: number;
     totalInstallments: number;
+    paymentMethodLabel?: string;
   };
 }
 
@@ -243,13 +244,13 @@ export function EnrollmentReceipt({ data, onClose, isModal = false }: Enrollment
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="p-2.5 rounded border border-slate-200">
-                <span className="text-slate-400 block font-medium">Taxa de Matrícula:</span>
+                <span className="text-slate-400 block font-medium">Forma de Cobrança:</span>
                 <span className="font-bold text-slate-900 text-sm">
-                  {formatCurrency(data.financial.enrollmentFee)}
+                  {data.financial.paymentMethodLabel || "Carnê Mensal (Boleto & PIX)"}
                 </span>
                 <div className="mt-0.5">
-                  <span className={`text-[10px] font-bold ${data.financial.isFeePaid ? "text-emerald-700" : "text-amber-700"}`}>
-                    ● {data.financial.isFeePaid ? "PAGA / CONFIRMADA" : "PENDENTE DE PAGAMENTO"}
+                  <span className="text-[10px] font-bold text-emerald-700">
+                    ● ATIVA NO SISTEMA
                   </span>
                 </div>
               </div>

@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { invoices, payments, enrollments } from "@/db/schema";
 import { eq, and, sql, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { AsaasService } from "./asaas.service";
+import { AsaasService, AsaasCreditCardData, AsaasCreditCardHolderInfo } from "./asaas.service";
 
 export interface ChargeCustomerInfo {
   name: string;
@@ -36,10 +36,14 @@ export class BillingGatewayService {
       finalAmount: number;
       dueDate: string;
       invoiceType: "ENROLLMENT_FEE" | "TUITION" | "MATERIAL" | "RENEGOTIATION";
+      billingType?: "UNDEFINED" | "BOLETO" | "PIX" | "CREDIT_CARD";
+      installmentCount?: number;
+      creditCard?: AsaasCreditCardData;
+      creditCardHolderInfo?: AsaasCreditCardHolderInfo;
     },
     customer: ChargeCustomerInfo,
     account: "CALL" | "PARTNER" = "CALL"
-  ): Promise<GeneratedChargeResult> {
+  ): Promise<GeneratedChargeResult & { isPaid?: boolean; status?: string }> {
     const cleanCpf = customer.cpf.replace(/\D/g, "");
 
     // 1. Caso haja chave de API configurada para o Asaas (Sandbox ou Produção)
@@ -56,14 +60,24 @@ export class BillingGatewayService {
           externalReference: customer.cpf,
         }, account);
 
-        // 1.2 Emite a cobrança no Asaas com PIX + Boleto
+        // 1.2 Emite a cobrança no Asaas (PIX + Boleto ou Cartão Parcelado)
         const payment = await AsaasService.createPayment({
           customerId: asaasCustomer.id,
-          billingType: "UNDEFINED", // Permite ao aluno/responsável pagar via PIX ou Boleto
+          billingType: invoice.billingType || "UNDEFINED",
           value: invoice.finalAmount,
           dueDate: invoice.dueDate,
           description: invoice.description,
           externalReference: invoice.id,
+          installmentCount: invoice.installmentCount,
+          creditCard: invoice.creditCard,
+          creditCardHolderInfo: invoice.creditCardHolderInfo || {
+            name: invoice.creditCard?.holderName || customer.name,
+            email: customer.email || "cobranca@escola.com.br",
+            cpfCnpj: cleanCpf,
+            postalCode: customer.postalCode || "59000000",
+            addressNumber: "S/N",
+            phone: customer.phone || "84999999999",
+          },
           fine: { value: 2.0 },
           interest: { value: 1.0 },
         }, account);
@@ -91,14 +105,17 @@ export class BillingGatewayService {
         }
 
         const gatewayTag = account === "PARTNER" ? "ASAAS_PARTNER" : "ASAAS_CALL";
+        const isPaid = payment.status === "CONFIRMED" || payment.status === "RECEIVED";
 
-        const result: GeneratedChargeResult = {
+        const result: GeneratedChargeResult & { isPaid?: boolean; status?: string } = {
           gateway: gatewayTag,
           gatewayInvoiceId: payment.id,
           gatewayPaymentUrl: payment.invoiceUrl || payment.bankSlipUrl || "",
           pixCopiaECola,
           pixQrCodeUrl,
           barcode,
+          isPaid,
+          status: payment.status,
         };
 
         // 1.5 Atualiza no banco de dados local com os metadados do Asaas
@@ -111,6 +128,7 @@ export class BillingGatewayService {
             pixCopiaECola: result.pixCopiaECola,
             pixQrCodeUrl: result.pixQrCodeUrl,
             barcode: result.barcode,
+            status: isPaid ? "PAID" : "PENDING",
             lastSyncedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -166,6 +184,94 @@ export class BillingGatewayService {
       .where(eq(invoices.id, invoice.id));
 
     return result;
+  }
+
+  /**
+   * Cria uma assinatura / cobrança recorrente no Asaas (Débito mensal automático no cartão de crédito)
+   */
+  static async createSubscriptionCharge(
+    subscription: {
+      description: string;
+      monthlyAmount: number;
+      nextDueDate: string;
+      maxPayments: number;
+      externalReference?: string;
+      creditCard?: AsaasCreditCardData;
+      creditCardHolderInfo?: AsaasCreditCardHolderInfo;
+    },
+    customer: ChargeCustomerInfo,
+    account: "CALL" | "PARTNER" = "CALL"
+  ): Promise<{
+    subscriptionId: string;
+    gateway: string;
+    status: string;
+    cardLast4?: string;
+    cardBrand?: string;
+  }> {
+    const cleanCpf = customer.cpf.replace(/\D/g, "");
+    const gatewayTag = account === "PARTNER" ? "ASAAS_PARTNER" : "ASAAS_CALL";
+
+    if (AsaasService.isConfigured(account)) {
+      try {
+        const asaasCustomer = await AsaasService.findOrCreateCustomer(
+          {
+            name: customer.name,
+            cpfCnpj: cleanCpf,
+            email: customer.email,
+            mobilePhone: customer.phone,
+            address: customer.address,
+            postalCode: customer.postalCode,
+            externalReference: customer.cpf,
+          },
+          account
+        );
+
+        const sub = await AsaasService.createSubscription(
+          {
+            customerId: asaasCustomer.id,
+            billingType: "CREDIT_CARD",
+            value: subscription.monthlyAmount,
+            nextDueDate: subscription.nextDueDate,
+            cycle: "MONTHLY",
+            description: subscription.description,
+            externalReference: subscription.externalReference,
+            maxPayments: subscription.maxPayments,
+            creditCard: subscription.creditCard,
+            creditCardHolderInfo: subscription.creditCardHolderInfo || {
+              name: subscription.creditCard?.holderName || customer.name,
+              email: customer.email || "cobranca@escola.com.br",
+              cpfCnpj: cleanCpf,
+              postalCode: customer.postalCode || "59000000",
+              addressNumber: "S/N",
+              phone: customer.phone || "84999999999",
+            },
+          },
+          account
+        );
+
+        return {
+          subscriptionId: sub.id,
+          gateway: gatewayTag,
+          status: sub.status,
+          cardLast4: sub.creditCard?.creditCardNumber,
+          cardBrand: sub.creditCard?.creditCardBrand,
+        };
+      } catch (err: any) {
+        console.warn("[BillingGateway] Falha ao criar assinatura no Asaas:", err);
+        throw err;
+      }
+    }
+
+    // Modo simulado / desenvolvimento
+    return {
+      subscriptionId: `sub_sim_${Date.now()}`,
+      gateway: `${gatewayTag}_SIMULATED`,
+      status: "ACTIVE",
+      cardLast4: subscription.creditCard?.number
+        ? subscription.creditCard.number.slice(-4)
+        : "4242",
+      cardBrand: "VISA",
+    };
   }
 
   /**

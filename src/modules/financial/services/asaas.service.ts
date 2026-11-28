@@ -31,6 +31,25 @@ export interface AsaasCustomerResponse {
 export type AsaasBillingType = "BOLETO" | "PIX" | "CREDIT_CARD" | "UNDEFINED";
 export type AsaasAccount = "CALL" | "PARTNER";
 
+export interface AsaasCreditCardData {
+  holderName: string;
+  number: string;
+  expiryMonth: string;
+  expiryYear: string;
+  ccv: string;
+}
+
+export interface AsaasCreditCardHolderInfo {
+  name: string;
+  email: string;
+  cpfCnpj: string;
+  postalCode?: string;
+  addressNumber?: string;
+  addressComplement?: string;
+  phone?: string;
+  mobilePhone?: string;
+}
+
 export interface AsaasCreatePaymentInput {
   customerId: string;
   billingType: AsaasBillingType;
@@ -38,6 +57,10 @@ export interface AsaasCreatePaymentInput {
   dueDate: string; // YYYY-MM-DD
   description: string;
   externalReference: string; // ID da fatura no nosso banco de dados
+  installmentCount?: number;
+  installmentValue?: number;
+  creditCard?: AsaasCreditCardData;
+  creditCardHolderInfo?: AsaasCreditCardHolderInfo;
   postalService?: boolean;
   fine?: {
     value: number; // Multa percentual
@@ -49,6 +72,34 @@ export interface AsaasCreatePaymentInput {
     value: number;
     dueDateLimitDays?: number;
     type?: "PERCENTAGE" | "FIXED";
+  };
+}
+
+export interface AsaasCreateSubscriptionInput {
+  customerId: string;
+  billingType: "CREDIT_CARD" | "BOLETO" | "PIX";
+  value: number;
+  nextDueDate: string;
+  cycle: "MONTHLY" | "WEEKLY" | "BIWEEKLY" | "QUARTERLY" | "SEMIANNUALLY" | "YEARLY";
+  description?: string;
+  externalReference?: string;
+  maxPayments?: number;
+  creditCard?: AsaasCreditCardData;
+  creditCardHolderInfo?: AsaasCreditCardHolderInfo;
+}
+
+export interface AsaasSubscriptionResponse {
+  id: string; // Ex: "sub_000000000001"
+  customer: string;
+  value: number;
+  nextDueDate: string;
+  cycle: string;
+  description?: string;
+  billingType: string;
+  status: string; // ACTIVE, INACTIVE, etc.
+  creditCard?: {
+    creditCardNumber?: string;
+    creditCardBrand?: string;
   };
 }
 
@@ -193,28 +244,79 @@ export class AsaasService {
   }
 
   /**
-   * 2. Cria Cobrança (Boleto + PIX ou Cartão)
+   * 2. Cria Cobrança (Boleto + PIX ou Cartão Parcelado / À Vista)
    */
   static async createPayment(
     input: AsaasCreatePaymentInput,
     account: AsaasAccount = "CALL"
   ): Promise<AsaasPaymentResponse> {
+    const payload: any = {
+      customer: input.customerId,
+      billingType: input.billingType || "UNDEFINED",
+      value: input.value,
+      dueDate: input.dueDate,
+      description: input.description,
+      externalReference: input.externalReference,
+      postalService: false,
+      fine: input.fine || { value: 2.0 }, // 2% de multa padrão por atraso
+      interest: input.interest || { value: 1.0 }, // 1% de juros ao mês
+      discount: input.discount || undefined,
+    };
+
+    if (input.installmentCount && input.installmentCount > 1) {
+      payload.installmentCount = input.installmentCount;
+      if (input.installmentValue) {
+        payload.installmentValue = input.installmentValue;
+      }
+    }
+
+    if (input.creditCard) {
+      payload.creditCard = input.creditCard;
+    }
+    if (input.creditCardHolderInfo) {
+      payload.creditCardHolderInfo = input.creditCardHolderInfo;
+    }
+
     return await this.request<AsaasPaymentResponse>(
       "/payments",
       {
         method: "POST",
-        body: JSON.stringify({
-          customer: input.customerId,
-          billingType: input.billingType || "UNDEFINED",
-          value: input.value,
-          dueDate: input.dueDate,
-          description: input.description,
-          externalReference: input.externalReference,
-          postalService: false,
-          fine: input.fine || { value: 2.0 }, // 2% de multa padrão por atraso
-          interest: input.interest || { value: 1.0 }, // 1% de juros ao mês
-          discount: input.discount || undefined,
-        }),
+        body: JSON.stringify(payload),
+      },
+      account
+    );
+  }
+
+  /**
+   * 2.1. Cria Assinatura / Cobrança Recorrente Mensal no Cartão de Crédito
+   */
+  static async createSubscription(
+    input: AsaasCreateSubscriptionInput,
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasSubscriptionResponse> {
+    const payload: any = {
+      customer: input.customerId,
+      billingType: input.billingType || "CREDIT_CARD",
+      value: input.value,
+      nextDueDate: input.nextDueDate,
+      cycle: input.cycle || "MONTHLY",
+      description: input.description,
+      externalReference: input.externalReference,
+      maxPayments: input.maxPayments,
+    };
+
+    if (input.creditCard) {
+      payload.creditCard = input.creditCard;
+    }
+    if (input.creditCardHolderInfo) {
+      payload.creditCardHolderInfo = input.creditCardHolderInfo;
+    }
+
+    return await this.request<AsaasSubscriptionResponse>(
+      "/subscriptions",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
       },
       account
     );

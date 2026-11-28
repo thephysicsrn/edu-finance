@@ -34,13 +34,40 @@ export const createEnrollmentSchema = z
       address: z.string().optional(),
     }),
 
-    classId: z.string().uuid("Selecione uma turma válida"),
+    classId: z.string().uuid("Selecione uma turma válida").optional(),
+    selectedClasses: z
+      .array(
+        z.object({
+          classId: z.string().uuid("Selecione uma turma válida"),
+          monthlyFee: z.coerce.number().min(0, "Mensalidade não pode ser negativa").optional(),
+        })
+      )
+      .optional(),
     
     // Configuração de Faturamento e Gateway Asaas (Conta Call Principal vs Curso Parceiro)
     billingGatewayAccount: z.enum(["CALL", "PARTNER"]).default("CALL"),
     
-    // Condições Comerciais, Taxa de Matrícula e Material Didático
-    enrollmentFee: z.coerce.number().min(0, "Taxa de matrícula não pode ser negativa").default(250),
+    // Forma de Cobrança: Boleto/PIX, Cartão Parcelado ou Cartão Recorrente (Assinatura)
+    billingMethod: z
+      .enum(["BOLETO_PIX", "CREDIT_CARD_INSTALLMENTS", "CREDIT_CARD_RECURRENT"])
+      .default("BOLETO_PIX"),
+    creditCardInstallments: z.coerce.number().int().min(1).max(12).default(1).optional(),
+    creditCard: z
+      .object({
+        holderName: z.string().min(3, "Nome do titular do cartão é obrigatório"),
+        number: z
+          .string()
+          .transform((v) => v.replace(/\D/g, ""))
+          .refine((v) => v.length >= 13 && v.length <= 19, "Número de cartão deve ter entre 13 e 19 dígitos"),
+        expiryMonth: z.string().min(1).max(2),
+        expiryYear: z.string().min(2).max(4),
+        ccv: z.string().min(3).max(4, "CVV deve ter 3 ou 4 dígitos"),
+      })
+      .optional(),
+
+    // Condições Comerciais, Mensalidade, Taxa de Matrícula e Material Didático
+    monthlyTuitionFee: z.coerce.number().min(0, "Mensalidade do cursinho não pode ser negativa").optional(),
+    enrollmentFee: z.coerce.number().min(0, "Taxa de matrícula não pode ser negativa").default(0),
     materialFee: z.coerce.number().min(0, "Taxa de material não pode ser negativa").default(0),
     materialInstallments: z.coerce.number().int().min(1, "Parcelamento mínimo é 1x").max(12, "Parcelamento máximo é 12x").default(1),
     materialPaymentMode: z.enum([
@@ -58,6 +85,45 @@ export const createEnrollmentSchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Data da 1ª parcela inválida (use AAAA-MM-DD)"),
   })
   .superRefine((data, ctx) => {
+    if (!data.classId && (!data.selectedClasses || data.selectedClasses.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Selecione ao menos um curso ou turma para a matrícula.",
+        path: ["classId"],
+      });
+    }
+
+    if (data.billingMethod === "CREDIT_CARD_RECURRENT") {
+      if (!data.creditCard || !data.creditCard.number || data.creditCard.number.length < 13) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Para pagamento recorrente, o número do cartão de crédito do responsável é obrigatório.",
+          path: ["creditCard", "number"],
+        });
+      }
+      if (!data.creditCard?.holderName || data.creditCard.holderName.trim().length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Informe o nome do titular exatamente como impresso no cartão.",
+          path: ["creditCard", "holderName"],
+        });
+      }
+      if (!data.creditCard?.expiryMonth || !data.creditCard?.expiryYear) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "A validade (mês e ano) do cartão é obrigatória.",
+          path: ["creditCard", "expiryMonth"],
+        });
+      }
+      if (!data.creditCard?.ccv || data.creditCard.ccv.length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "O código CVV de segurança do cartão é obrigatório.",
+          path: ["creditCard", "ccv"],
+        });
+      }
+    }
+
     if (data.isSelfResponsible) {
       if (!data.student.cpf || data.student.cpf.length !== 11) {
         ctx.addIssue({

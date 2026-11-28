@@ -29,6 +29,8 @@ import {
   KeyRound,
   BookOpen,
   Mail,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { EnrollmentReceipt, EnrollmentReceiptData } from "./enrollment-receipt";
 import {
@@ -87,14 +89,33 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const [posInstallments, setPosInstallments] = useState(1);
   const [posResult, setPosResult] = useState<{ cardBrand: string; nsu: string } | null>(null);
 
-  // Estado do formulário
-  const [selectedClassId, setSelectedClassId] = useState<string>(
-    availableClasses[0]?.id || ""
-  );
+  // Estado do formulário - Suporte a múltiplos cursos / turmas
+  const [selectedClassesList, setSelectedClassesList] = useState<
+    { classId: string; monthlyFee: number }[]
+  >([
+    {
+      classId: availableClasses[0]?.id || "",
+      monthlyFee: availableClasses[0]?.course ? Number(availableClasses[0].course.basePrice) : 0,
+    },
+  ]);
   // Conta Asaas para Faturamento: CALL (Conta Principal) ou PARTNER (Conta Parceira)
   const [billingGatewayAccount, setBillingGatewayAccount] = useState<"CALL" | "PARTNER">("CALL");
-  const [enrollmentFee, setEnrollmentFee] = useState<number>(250);
-  const [materialFee, setMaterialFee] = useState<number>(300);
+  
+  // Forma de Cobrança: Carnê Boleto/PIX, Cartão Parcelado ou Cartão Recorrente
+  const [billingMethod, setBillingMethod] = useState<
+    "BOLETO_PIX" | "CREDIT_CARD_INSTALLMENTS" | "CREDIT_CARD_RECURRENT"
+  >("BOLETO_PIX");
+  const [creditCardInstallments, setCreditCardInstallments] = useState<number>(1);
+  const [creditCard, setCreditCard] = useState({
+    holderName: "",
+    number: "",
+    expiryMonth: "12",
+    expiryYear: "2028",
+    ccv: "",
+  });
+
+  const [enrollmentFee, setEnrollmentFee] = useState<number>(0);
+  const [materialFee, setMaterialFee] = useState<number>(0);
   const [materialPaymentMode, setMaterialPaymentMode] = useState<
     "INSTALLMENT_WITH_TUITION" | "SEPARATE_AT_ENROLLMENT" | "INSTALLMENT_SEPARATE"
   >("INSTALLMENT_WITH_TUITION");
@@ -193,19 +214,88 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     }
   }
 
-  const selectedClass = availableClasses.find((c) => c.id === selectedClassId);
-  const basePrice = selectedClass ? Number(selectedClass.course.basePrice) : 0;
-  const durationMonths = selectedClass ? selectedClass.course.durationMonths : 1;
+  function handleAddClass() {
+    const existingIds = new Set(selectedClassesList.map((c) => c.classId));
+    const nextAvailable = availableClasses.find((c) => !existingIds.has(c.id)) || availableClasses[0];
+    if (!nextAvailable) return;
+    setSelectedClassesList((prev) => [
+      ...prev,
+      {
+        classId: nextAvailable.id,
+        monthlyFee: Number(nextAvailable.course.basePrice || 0),
+      },
+    ]);
+  }
+
+  function handleRemoveClass(index: number) {
+    if (selectedClassesList.length <= 1) return;
+    setSelectedClassesList((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleClassRowChange(index: number, newClassId: string) {
+    const cls = availableClasses.find((c) => c.id === newClassId);
+    setSelectedClassesList((prev) => {
+      const next = [...prev];
+      next[index] = {
+        classId: newClassId,
+        monthlyFee: cls?.course ? Number(cls.course.basePrice) : next[index].monthlyFee,
+      };
+      return next;
+    });
+  }
+
+  function handleClassRowFeeChange(index: number, newFee: number) {
+    setSelectedClassesList((prev) => {
+      const next = [...prev];
+      next[index] = {
+        ...next[index],
+        monthlyFee: newFee,
+      };
+      return next;
+    });
+  }
+
+  const primarySelectedClass = availableClasses.find(
+    (c) => c.id === selectedClassesList[0]?.classId
+  );
+  const selectedClass = primarySelectedClass;
+  const basePrice = selectedClassesList.reduce(
+    (sum, item) => sum + (Number(item.monthlyFee) || 0),
+    0
+  );
+  const durationMonths = Math.max(
+    ...selectedClassesList.map((item) => {
+      const cls = availableClasses.find((c) => c.id === item.classId);
+      return cls?.course.durationMonths || 1;
+    }),
+    1
+  );
   const discountAmount = Number(((basePrice * discountPercent) / 100).toFixed(2));
   const finalPrice = Number((basePrice - discountAmount).toFixed(2));
   const totalTuitionContract = Number((finalPrice * durationMonths).toFixed(2));
 
   // Cota mensal de material se parcelado junto com as mensalidades
-  const monthlyMaterial = materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0
-    ? Number((materialFee / durationMonths).toFixed(2))
-    : 0;
+  const monthlyMaterial =
+    materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0
+      ? Number((materialFee / durationMonths).toFixed(2))
+      : 0;
   const finalCombinedMonthlyInvoice = Number((finalPrice + monthlyMaterial).toFixed(2));
-  const grandTotal = Number((totalTuitionContract + enrollmentFee + materialFee).toFixed(2));
+  const grandTotal = Number((totalTuitionContract + materialFee).toFixed(2));
+
+  function detectCardBrand(num: string) {
+    const clean = num.replace(/\D/g, "");
+    if (clean.startsWith("4")) return "Visa";
+    if (/^(5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/.test(clean)) return "Mastercard";
+    if (/^(4011|4312|4389|4514|4576|5041|5066|5067|6277|6362|6363|6504|6505|6507|6509|6516|6550)/.test(clean)) return "Elo";
+    if (/^(34|37)/.test(clean)) return "Amex";
+    if (/^(38|60)/.test(clean)) return "Hipercard";
+    return "";
+  }
+
+  function formatCardNumber(val: string) {
+    const clean = val.replace(/\D/g, "").slice(0, 16);
+    return clean.replace(/(\d{4})/g, "$1 ").trim();
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -224,10 +314,32 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
       : guardian;
 
     try {
+      const cleanCardNum = creditCard.number.replace(/\D/g, "");
+      const isCardRequired = billingMethod === "CREDIT_CARD_RECURRENT";
+      const hasCardProvided = cleanCardNum.length >= 13;
+
       const response = await createEnrollmentAction({
-        classId: selectedClassId,
+        classId: selectedClassesList[0]?.classId,
+        selectedClasses: selectedClassesList.map((item) => ({
+          classId: item.classId,
+          monthlyFee: item.monthlyFee,
+        })),
         billingGatewayAccount,
-        enrollmentFee,
+        billingMethod,
+        creditCardInstallments:
+          billingMethod === "CREDIT_CARD_INSTALLMENTS" ? creditCardInstallments : undefined,
+        creditCard:
+          isCardRequired || hasCardProvided
+            ? {
+                holderName: creditCard.holderName,
+                number: cleanCardNum,
+                expiryMonth: creditCard.expiryMonth,
+                expiryYear: creditCard.expiryYear,
+                ccv: creditCard.ccv,
+              }
+            : undefined,
+        monthlyTuitionFee: basePrice,
+        enrollmentFee: 0,
         materialFee,
         materialInstallments: durationMonths,
         materialPaymentMode,
@@ -246,6 +358,15 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
           type: "success",
           text: response.message,
         });
+
+        const allCourseNames = selectedClassesList
+          .map((item) => availableClasses.find((c) => c.id === item.classId)?.course.name)
+          .filter(Boolean)
+          .join(" + ");
+        const allClassNames = selectedClassesList
+          .map((item) => availableClasses.find((c) => c.id === item.classId)?.name)
+          .filter(Boolean)
+          .join(" + ");
 
         // Monta os dados do Comprovante de Matrícula para impressão
         const receipt: EnrollmentReceiptData = {
@@ -271,14 +392,14 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             address: effectiveGuardian.address,
           },
           course: {
-            name: selectedClass?.course.name || "Curso Geral",
+            name: (response as any).courseName || allCourseNames || primarySelectedClass?.course.name || "Cursos Isolados",
             durationMonths,
             basePrice,
           },
           classItem: {
-            name: selectedClass?.name || "Turma Geral",
-            shift: selectedClass?.shift || "MORNING",
-            room: "Auditório / Sala 01",
+            name: (response as any).className || allClassNames || primarySelectedClass?.name || "Turma Geral",
+            shift: primarySelectedClass?.shift || "MORNING",
+            room: "Salas Integradas Call",
             startDate: "2026-02-01",
             endDate: "2026-11-30",
           },
@@ -291,6 +412,12 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             discountAmount,
             dueDay,
             totalInstallments: durationMonths,
+            paymentMethodLabel:
+              billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                ? `Cartão de Crédito (${creditCardInstallments}x)`
+                : billingMethod === "CREDIT_CARD_RECURRENT"
+                ? "Cartão Recorrente (Débito Mensal)"
+                : "Carnê Mensal (Boleto & PIX)",
           },
         };
         setCreatedReceiptData(receipt);
@@ -317,13 +444,19 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             initialPassword: response.guardianAccess?.tempPassword || "Pais@2026",
           },
           course: {
-            name: selectedClass?.course.name || "Curso Geral",
-            className: selectedClass?.name || "Turma Geral",
-            shift: selectedClass?.shift || "MORNING",
+            name: (response as any).courseName || allCourseNames || primarySelectedClass?.course.name || "Cursos Isolados",
+            className: (response as any).className || allClassNames || primarySelectedClass?.name || "Turma Geral",
+            shift: primarySelectedClass?.shift || "MORNING",
             dueDay,
             monthlyPrice: finalPrice,
             materialFee,
             totalInstallments: durationMonths,
+            paymentMethodLabel:
+              billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                ? `Cartão de Crédito (${creditCardInstallments}x)`
+                : billingMethod === "CREDIT_CARD_RECURRENT"
+                ? "Cartão Recorrente (Débito Mensal)"
+                : "Carnê Mensal (Boleto & PIX)",
           },
         };
         setCreatedGuardianAccessData(accessSheetData);
@@ -760,14 +893,14 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
           </Card>
         </div>
 
-        {/* Bloco 3: Turma, Taxa de Matrícula, Material & Mensalidades */}
+        {/* Bloco 3: Turma, Mensalidade, Material & Cobrança */}
         <Card className="border-slate-200 shadow-sm">
           <CardHeader>
             <CardTitle className="text-base">
-              3. Parâmetros de Matrícula & Plano de Cobrança
+              3. Parâmetros de Mensalidades & Plano de Cobrança
             </CardTitle>
             <CardDescription>
-              Configuração da taxa de matrícula imediata, taxa de material didático e cronograma de mensalidades
+              Configuração da mensalidade do cursinho, taxa de material didático e cronograma de cobrança
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -789,7 +922,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
 
               <p className="text-xs text-slate-600">
-                Selecione a conta e chave de API do Asaas onde a taxa de matrícula, material didático e todas as mensalidades deste aluno serão faturadas:
+                Selecione a conta e chave de API do Asaas onde a mensalidade, material didático e cobranças deste aluno serão faturadas:
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
@@ -820,7 +953,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 leading-snug">
-                      Fatura via API Asaas do Call. Todas as cobranças (mensalidades, taxa e material) são geradas na conta bancária oficial do Call.
+                      Fatura via API Asaas do Call. Todas as cobranças (mensalidades e material) são geradas na conta bancária oficial do Call.
                     </p>
                   </label>
                 </div>
@@ -859,24 +992,111 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
             </div>
 
-            {/* Linha 1: Turma, Vencimento e Início */}
-            <div className="grid gap-4 md:grid-cols-4">
-              <div className="md:col-span-2">
-                <Label htmlFor="classSelect">Turma Selecionada *</Label>
-                <select
-                  id="classSelect"
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  value={selectedClassId}
-                  onChange={(e) => setSelectedClassId(e.target.value)}
-                >
-                  {availableClasses.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.course.name} - {item.shift})
-                    </option>
-                  ))}
-                </select>
+            {/* Bloco de Seleção de Cursos & Turmas (Suporte a Múltiplos Cursos) */}
+            <div className="space-y-3 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <Label className="text-xs font-bold uppercase tracking-wider text-slate-800 block">
+                    Cursos & Turmas do Aluno *
+                  </Label>
+                  <p className="text-[11px] text-slate-500">
+                    Selecione uma ou mais disciplinas para o aluno (Ex: Biologia Isolada, Química, Redação).
+                  </p>
+                </div>
+                {selectedClassesList.length > 1 && (
+                  <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-indigo-800 text-xs py-0.5">
+                    ✓ {selectedClassesList.length} Cursos no Mesmo Contrato
+                  </Badge>
+                )}
               </div>
 
+              <div className="space-y-2">
+                {selectedClassesList.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-50 transition-colors grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+                  >
+                    <div className="md:col-span-1 flex items-center gap-1.5 md:mb-2">
+                      <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shadow-xs">
+                        {idx + 1}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-700 md:hidden">Curso #{idx + 1}</span>
+                    </div>
+
+                    <div className="md:col-span-6">
+                      <Label htmlFor={`class-select-${idx}`} className="text-xs font-semibold text-slate-700 mb-1 block">
+                        Turma / Disciplina *
+                      </Label>
+                      <select
+                        id={`class-select-${idx}`}
+                        className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium text-slate-800"
+                        value={row.classId}
+                        onChange={(e) => handleClassRowChange(idx, e.target.value)}
+                      >
+                        {availableClasses.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name} ({item.course.name} - {item.shift})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-4">
+                      <Label htmlFor={`class-fee-${idx}`} className="text-xs font-semibold text-slate-700 mb-1 block">
+                        Mensalidade deste Curso (R$) *
+                      </Label>
+                      <Input
+                        id={`class-fee-${idx}`}
+                        type="number"
+                        min={0}
+                        step="10"
+                        value={row.monthlyFee}
+                        onChange={(e) => handleClassRowFeeChange(idx, Number(e.target.value))}
+                        className="h-9 bg-white font-semibold text-indigo-900 text-xs"
+                        required
+                      />
+                    </div>
+
+                    <div className="md:col-span-1 flex justify-end">
+                      {selectedClassesList.length > 1 ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemoveClass(idx)}
+                          className="h-9 w-9 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"
+                          title="Remover este curso"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      ) : (
+                        <div className="h-9 w-9" />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddClass}
+                  className="flex items-center gap-1.5 text-xs text-indigo-700 border-indigo-200 hover:bg-indigo-50 font-semibold"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  + Adicionar Outro Curso / Turma (Ex: Biologia, Redação, Química...)
+                </Button>
+
+                <div className="text-xs text-slate-600 bg-indigo-50/80 border border-indigo-100 px-3 py-1.5 rounded-lg">
+                  Soma das mensalidades base: <span className="font-bold text-indigo-900">{formatCurrency(basePrice)}/mês</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Linha 2: Vencimento, Início, Desconto e Material */}
+            <div className="grid gap-4 md:grid-cols-4 pt-3 border-t border-slate-100">
               <div>
                 <Label htmlFor="dueDay">Dia de Vencimento Mensal *</Label>
                 <select
@@ -904,37 +1124,6 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   onChange={(e) => setFirstDate(e.target.value)}
                 />
               </div>
-            </div>
-
-            {/* Linha 2: Taxas e Condições Comerciais */}
-            <div className="grid gap-4 md:grid-cols-4 pt-2 border-t border-slate-100">
-              <div>
-                <Label htmlFor="fee">Taxa de Matrícula (R$) *</Label>
-                <Input
-                  id="fee"
-                  type="number"
-                  min={0}
-                  step="10"
-                  value={enrollmentFee}
-                  onChange={(e) => setEnrollmentFee(Number(e.target.value))}
-                />
-                <span className="text-[11px] text-slate-400">Paga no ato da matrícula (PIX/Cartão)</span>
-              </div>
-
-              <div>
-                <Label htmlFor="materialFee" className="flex items-center justify-between">
-                  <span>Taxa de Material Didático (R$) *</span>
-                </Label>
-                <Input
-                  id="materialFee"
-                  type="number"
-                  min={0}
-                  step="10"
-                  value={materialFee}
-                  onChange={(e) => setMaterialFee(Number(e.target.value))}
-                />
-                <span className="text-[11px] text-amber-700 font-medium">Apostilas & Livros (separado contabilmente)</span>
-              </div>
 
               <div>
                 <Label htmlFor="discount">Bolsa / Desconto Mensal (%)</Label>
@@ -946,11 +1135,29 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   value={discountPercent}
                   onChange={(e) => setDiscountPercent(Number(e.target.value))}
                 />
-                <span className="text-[11px] text-slate-400">Aplicado sobre o valor do curso</span>
+                <span className="text-[11px] text-slate-400">Aplicado sobre o valor total</span>
               </div>
 
               <div>
-                <Label htmlFor="materialMode">Cobrança do Material Didático</Label>
+                <Label htmlFor="materialFee" className="flex items-center justify-between">
+                  <span>Taxa de Material (R$) *</span>
+                </Label>
+                <Input
+                  id="materialFee"
+                  type="number"
+                  min={0}
+                  step="10"
+                  value={materialFee}
+                  onChange={(e) => setMaterialFee(Number(e.target.value))}
+                />
+                <span className="text-[11px] text-amber-700 font-medium">Apostilas & Livros</span>
+              </div>
+            </div>
+
+            {/* Linha 3: Cobrança do Material Didático */}
+            <div className="grid gap-4 md:grid-cols-2 pt-2">
+              <div>
+                <Label htmlFor="materialMode">Forma de Cobrança do Material Didático</Label>
                 <select
                   id="materialMode"
                   className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -973,6 +1180,304 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
             </div>
 
+            {/* Bloco: Forma de Cobrança & Meio de Pagamento */}
+            <div className="space-y-3 pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  Forma de Cobrança & Meio de Pagamento *
+                </Label>
+                <Badge variant="outline" className="text-[10px] text-slate-500">
+                  {billingMethod === "BOLETO_PIX"
+                    ? "Carnê Bancário"
+                    : billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                    ? `Cartão ${creditCardInstallments}x`
+                    : "Débito Automático"}
+                </Badge>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* Opção 1: Carnê Mensal (Boleto & PIX) */}
+                <div
+                  onClick={() => setBillingMethod("BOLETO_PIX")}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    billingMethod === "BOLETO_PIX"
+                      ? "border-indigo-600 bg-indigo-50/30 ring-2 ring-indigo-500/20"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <input
+                      type="radio"
+                      id="methodBoleto"
+                      name="billingMethodRadio"
+                      checked={billingMethod === "BOLETO_PIX"}
+                      onChange={() => setBillingMethod("BOLETO_PIX")}
+                      className="h-4 w-4 text-indigo-600"
+                    />
+                    <label htmlFor="methodBoleto" className="text-xs font-bold text-slate-900 cursor-pointer">
+                      Carnê Mensal (Boleto & PIX)
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-500 pl-6">
+                    Boletos e códigos PIX emitidos mês a mês para o responsável pagar no banco ou aplicativo.
+                  </p>
+                </div>
+
+                {/* Opção 2: Cartão de Crédito - Parcelado */}
+                <div
+                  onClick={() => setBillingMethod("CREDIT_CARD_INSTALLMENTS")}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                      ? "border-indigo-600 bg-indigo-50/30 ring-2 ring-indigo-500/20"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <input
+                      type="radio"
+                      id="methodCardInstallments"
+                      name="billingMethodRadio"
+                      checked={billingMethod === "CREDIT_CARD_INSTALLMENTS"}
+                      onChange={() => setBillingMethod("CREDIT_CARD_INSTALLMENTS")}
+                      className="h-4 w-4 text-indigo-600"
+                    />
+                    <label htmlFor="methodCardInstallments" className="text-xs font-bold text-slate-900 cursor-pointer">
+                      Cartão de Crédito (Parcelado)
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-500 pl-6">
+                    O pai escolhe em quantas parcelas deseja dividir o curso completo no cartão (1x a 12x).
+                  </p>
+                </div>
+
+                {/* Opção 3: Cartão de Crédito - Recorrência Mensal */}
+                <div
+                  onClick={() => setBillingMethod("CREDIT_CARD_RECURRENT")}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    billingMethod === "CREDIT_CARD_RECURRENT"
+                      ? "border-emerald-600 bg-emerald-50/30 ring-2 ring-emerald-500/20"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <input
+                      type="radio"
+                      id="methodCardRecurrent"
+                      name="billingMethodRadio"
+                      checked={billingMethod === "CREDIT_CARD_RECURRENT"}
+                      onChange={() => setBillingMethod("CREDIT_CARD_RECURRENT")}
+                      className="h-4 w-4 text-emerald-600"
+                    />
+                    <label htmlFor="methodCardRecurrent" className="text-xs font-bold text-slate-900 cursor-pointer flex items-center gap-1">
+                      Cartão Recorrente
+                      <span className="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded">
+                        Débito Todo Mês
+                      </span>
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-500 pl-6">
+                    A secretaria cadastra o cartão e o valor da mensalidade é cobrado todo mês sem ocupar o limite anual.
+                  </p>
+                </div>
+              </div>
+
+              {/* Bloco Condicional 1: Seletor de Quantidade de Parcelas no Cartão */}
+              {billingMethod === "CREDIT_CARD_INSTALLMENTS" && (
+                <div className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-3 mt-3">
+                  <div className="flex items-center gap-2">
+                    <CreditCard className="h-4 w-4 text-indigo-600" />
+                    <span className="text-xs font-bold text-indigo-900">
+                      Quantidade de Vezes no Cartão de Crédito
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <Label htmlFor="cardInstallmentsSelect">
+                        Selecione a quantidade de parcelas *
+                      </Label>
+                      <select
+                        id="cardInstallmentsSelect"
+                        className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 font-semibold text-slate-900"
+                        value={creditCardInstallments}
+                        onChange={(e) => setCreditCardInstallments(Number(e.target.value))}
+                      >
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+                          <option key={n} value={n}>
+                            {n}x de {formatCurrency(grandTotal / n)} {n === 1 ? "(À vista no crédito)" : "(sem juros)"}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[11px] text-indigo-700 font-medium">
+                        Valor total do parcelamento: {formatCurrency(grandTotal)}
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-600 flex flex-col justify-center bg-white/80 p-3 rounded-lg border border-indigo-100">
+                      <span className="font-semibold text-slate-800 mb-0.5">
+                        Processamento pela Secretaria
+                      </span>
+                      <span>
+                        Cadastre os dados do cartão abaixo para processar imediatamente no Asaas ou deixe em branco para gerar cobrança com link de pagamento.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Bloco Condicional 2: Cadastro do Cartão de Crédito pela Secretaria */}
+              {(billingMethod === "CREDIT_CARD_RECURRENT" || billingMethod === "CREDIT_CARD_INSTALLMENTS") && (
+                <div
+                  className={`p-4 rounded-xl border space-y-4 mt-3 ${
+                    billingMethod === "CREDIT_CARD_RECURRENT"
+                      ? "border-emerald-300 bg-emerald-50/30"
+                      : "border-slate-200 bg-slate-50/70"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck
+                        className={`h-5 w-5 ${
+                          billingMethod === "CREDIT_CARD_RECURRENT"
+                            ? "text-emerald-600"
+                            : "text-indigo-600"
+                        }`}
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-slate-900 block">
+                          {billingMethod === "CREDIT_CARD_RECURRENT"
+                            ? "Cadastro do Cartão do Responsável (Débito Automático Mensal)"
+                            : "Dados do Cartão de Crédito (Passar agora no balcão)"}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {billingMethod === "CREDIT_CARD_RECURRENT"
+                            ? `Todo dia ${dueDay} de cada mês será debitado ${formatCurrency(
+                                finalCombinedMonthlyInvoice
+                              )} automaticamente no cartão.`
+                            : `Será processada a cobrança de ${creditCardInstallments}x de ${formatCurrency(
+                                grandTotal / creditCardInstallments
+                              )}.`}
+                        </span>
+                      </div>
+                    </div>
+                    {billingMethod === "CREDIT_CARD_RECURRENT" && (
+                      <Badge className="bg-emerald-600 text-white font-bold text-[10px]">
+                        ✓ Débito Automático Asaas
+                      </Badge>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div className="md:col-span-2">
+                      <Label htmlFor="cardHolderName">
+                        Nome Impresso no Cartão {billingMethod === "CREDIT_CARD_RECURRENT" ? "*" : ""}
+                      </Label>
+                      <Input
+                        id="cardHolderName"
+                        placeholder="EX: ROBERTO S OLIVEIRA"
+                        className="uppercase font-mono text-xs"
+                        value={creditCard.holderName}
+                        onChange={(e) =>
+                          setCreditCard({ ...creditCard, holderName: e.target.value.toUpperCase() })
+                        }
+                        required={billingMethod === "CREDIT_CARD_RECURRENT"}
+                      />
+                      <span className="text-[10px] text-slate-400">
+                        Exatamente como impresso no plástico
+                      </span>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor="cardNumber">
+                          Número do Cartão {billingMethod === "CREDIT_CARD_RECURRENT" ? "*" : ""}
+                        </Label>
+                        {detectCardBrand(creditCard.number) && (
+                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
+                            {detectCardBrand(creditCard.number)}
+                          </span>
+                        )}
+                      </div>
+                      <Input
+                        id="cardNumber"
+                        placeholder="0000 0000 0000 0000"
+                        maxLength={19}
+                        className="font-mono text-xs"
+                        value={formatCardNumber(creditCard.number)}
+                        onChange={(e) =>
+                          setCreditCard({ ...creditCard, number: e.target.value })
+                        }
+                        required={billingMethod === "CREDIT_CARD_RECURRENT"}
+                      />
+                      <span className="text-[10px] text-slate-400">16 dígitos do cartão</span>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="cardExpMonth">Mês Validade *</Label>
+                      <select
+                        id="cardExpMonth"
+                        className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                        value={creditCard.expiryMonth}
+                        onChange={(e) =>
+                          setCreditCard({ ...creditCard, expiryMonth: e.target.value })
+                        }
+                      >
+                        {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map(
+                          (m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="cardExpYear">Ano Validade *</Label>
+                      <select
+                        id="cardExpYear"
+                        className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                        value={creditCard.expiryYear}
+                        onChange={(e) =>
+                          setCreditCard({ ...creditCard, expiryYear: e.target.value })
+                        }
+                      >
+                        {[2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035].map(
+                          (y) => (
+                            <option key={y} value={String(y)}>
+                              {y}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="cardCcv">Código CVV *</Label>
+                      <Input
+                        id="cardCcv"
+                        placeholder="123"
+                        maxLength={4}
+                        className="font-mono text-xs"
+                        value={creditCard.ccv}
+                        onChange={(e) =>
+                          setCreditCard({
+                            ...creditCard,
+                            ccv: e.target.value.replace(/\D/g, "").slice(0, 4),
+                          })
+                        }
+                        required={billingMethod === "CREDIT_CARD_RECURRENT"}
+                      />
+                      <span className="text-[10px] text-slate-400">3 ou 4 dígitos no verso</span>
+                    </div>
+
+                    <div className="flex items-center text-[11px] text-slate-500 bg-white/70 p-2 rounded border border-slate-200">
+                      <span>🔒 Tokenização segura PCI-DSS via Asaas.</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Opção Multiturma: Boleto Unificado */}
             <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-200 flex items-start gap-3">
               <input
@@ -991,13 +1496,21 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             </div>
 
             {/* Simulação Consolidada do Contrato */}
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-2 md:grid-cols-6 gap-3">
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-2 md:grid-cols-5 gap-3">
               <div>
-                <p className="text-xs text-slate-500 font-medium">Matrícula:</p>
+                <p className="text-xs text-slate-500 font-medium">Mensalidade Cursinho:</p>
                 <p className="text-sm font-bold text-slate-900">
-                  {formatCurrency(enrollmentFee)}
+                  {formatCurrency(finalPrice)}
                 </p>
-                <span className="text-[10px] text-indigo-600 font-semibold">● No ato</span>
+                <span className="text-[10px] text-slate-400">({durationMonths} parcelas)</span>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-500 font-medium">Desconto / Bolsa:</p>
+                <Badge variant={discountPercent > 0 ? "success" : "secondary"}>
+                  {discountPercent}% {discountAmount > 0 ? `(-${formatCurrency(discountAmount)})` : ""}
+                </Badge>
+                <span className="text-[10px] text-slate-400 block mt-0.5">Sobre o valor base</span>
               </div>
 
               <div>
@@ -1013,33 +1526,39 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
 
               <div>
-                <p className="text-xs text-slate-500 font-medium">Mensalidade Curso:</p>
-                <p className="text-sm font-bold text-slate-800">
-                  {formatCurrency(finalPrice)}
+                <p className="text-xs text-slate-500 font-medium">
+                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                    ? "Parcela no Cartão:"
+                    : billingMethod === "CREDIT_CARD_RECURRENT"
+                    ? "Débito Mensal:"
+                    : "Boleto Mensal:"}
                 </p>
-                <span className="text-[10px] text-slate-400">({durationMonths} parcelas)</span>
-              </div>
-
-              <div>
-                <p className="text-xs text-slate-500 font-medium">Boleto Mensal:</p>
                 <p className="text-base font-extrabold text-indigo-600">
-                  {formatCurrency(finalCombinedMonthlyInvoice)}
+                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                    ? `${creditCardInstallments}x de ${formatCurrency(grandTotal / creditCardInstallments)}`
+                    : formatCurrency(finalCombinedMonthlyInvoice)}
                 </p>
-                <span className="text-[10px] text-indigo-600 font-medium">Curso + Material</span>
+                <span className="text-[10px] text-indigo-600 font-medium">
+                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                    ? "Cartão de Crédito"
+                    : billingMethod === "CREDIT_CARD_RECURRENT"
+                    ? "Débito Automático Asaas"
+                    : monthlyMaterial > 0
+                    ? "Curso + Material"
+                    : "Mensalidade Integral"}
+                </span>
               </div>
 
               <div>
-                <p className="text-xs text-slate-500 font-medium">Desconto:</p>
-                <Badge variant={discountPercent > 0 ? "success" : "secondary"}>
-                  {discountPercent}%
-                </Badge>
-              </div>
-
-              <div>
-                <p className="text-xs text-slate-500 font-medium">Total Geral:</p>
+                <p className="text-xs text-slate-500 font-medium">Total do Contrato:</p>
                 <p className="text-base font-extrabold text-slate-900">
                   {formatCurrency(grandTotal)}
                 </p>
+                <span className="text-[10px] text-slate-500">
+                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                    ? `${creditCardInstallments} parcelas no cartão`
+                    : `${durationMonths} meses totais`}
+                </span>
               </div>
             </div>
           </CardContent>

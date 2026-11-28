@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useState, useRef, useMemo } from "react";
@@ -202,9 +203,8 @@ export function HeroMockup3D() {
       {/* 1. MOCKUP PRINCIPAL EM PERSPECTIVA 3D COM SPECULAR GLOW        */}
       {/* ============================================================== */}
       <div
-        className={`relative rounded-2xl border bg-[#0c1a3b]/95 p-3 sm:p-5 shadow-[0_25px_60px_-15px_rgba(0,82,255,0.35)] backdrop-blur-xl transition-all duration-300 ease-out ${
-          livePing ? "border-emerald-400/50 shadow-[0_25px_60px_-10px_rgba(0,200,120,0.3)]" : "border-white/20"
-        }`}
+        className={`relative rounded-2xl border bg-[#0c1a3b]/95 p-3 sm:p-5 shadow-[0_25px_60px_-15px_rgba(0,82,255,0.35)] backdrop-blur-xl transition-all duration-300 ease-out ${livePing ? "border-emerald-400/50 shadow-[0_25px_60px_-10px_rgba(0,200,120,0.3)]" : "border-white/20"
+          }`}
         style={{
           transform: `rotateX(${tiltX}deg) translateY(-${scrollOffset}px)`,
           transformStyle: "preserve-3d",
@@ -231,11 +231,10 @@ export function HeroMockup3D() {
               </span>
             )}
             <span
-              className={`relative inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all duration-300 ${
-                livePing
+              className={`relative inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all duration-300 ${livePing
                   ? "bg-emerald-500/30 text-emerald-200 border-emerald-400/60 scale-105"
                   : "bg-emerald-500/20 text-[#00c878] border-emerald-500/30"
-              }`}
+                }`}
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00c878] opacity-75" />
@@ -297,11 +296,10 @@ export function HeroMockup3D() {
 
             {/* Card 2: RECEITA EM CAIXA (COM GLOW AO PINGAR ASAAS) */}
             <div
-              className={`p-3 rounded-xl transition-all duration-300 hover:-translate-y-0.5 ${
-                livePing
+              className={`p-3 rounded-xl transition-all duration-300 hover:-translate-y-0.5 ${livePing
                   ? "bg-emerald-500/25 border border-emerald-400/80 shadow-[0_0_15px_rgba(0,200,120,0.3)]"
                   : "bg-emerald-500/10 border border-emerald-500/25 hover:border-emerald-400/50"
-              }`}
+                }`}
             >
               <div className="flex items-center justify-between text-emerald-300 text-[10px] uppercase font-semibold">
                 <span>Receita em Caixa</span>
@@ -395,11 +393,10 @@ export function HeroMockup3D() {
                   >
                     {/* Barra Animada com ScaleY de baixo para cima */}
                     <div
-                      className={`w-full rounded-t-xs transition-all duration-300 relative ${
-                        isActive
+                      className={`w-full rounded-t-xs transition-all duration-300 relative ${isActive
                           ? "bg-gradient-to-t from-[#0052ff] to-[#00f090] brightness-125 shadow-[0_0_12px_rgba(0,200,120,0.6)]"
                           : "bg-gradient-to-t from-[#0052ff] to-[#00c878] group-hover:brightness-125"
-                      }`}
+                        }`}
                       style={{
                         height: `${item.heightPct}%`,
                         transform: isVisible ? "scaleY(1)" : "scaleY(0)",
@@ -418,11 +415,10 @@ export function HeroMockup3D() {
 
                     {/* Rótulo do Mês com destaque no hover */}
                     <span
-                      className={`text-[9px] font-mono transition-colors duration-150 ${
-                        isActive
+                      className={`text-[9px] font-mono transition-colors duration-150 ${isActive
                           ? "text-[#00c878] font-bold scale-110"
                           : "text-slate-300 group-hover:text-white"
-                      }`}
+                        }`}
                     >
                       {item.short}
                     </span>

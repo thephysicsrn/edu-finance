@@ -55,8 +55,21 @@ env:
       - RUNTIME
 
   - variable: ASAAS_ENVIRONMENT
-    value: "sandbox"
+    value: "production"
     availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: ASAAS_CALL_API_KEY
+    secret: ASAAS_CALL_API_KEY
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: ASAAS_API_KEY
+    secret: ASAAS_CALL_API_KEY
+    availability:
+      - BUILD
       - RUNTIME
 
   # Resend API Key para E-mails Transacionais de Matrícula e Acesso aos Boletos

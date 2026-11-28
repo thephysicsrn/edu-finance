@@ -48,6 +48,7 @@ export interface GuardianAccessSheetData {
     monthlyPrice: number;
     materialFee?: number;
     totalInstallments: number;
+    paymentMethodLabel?: string;
   };
 }
 

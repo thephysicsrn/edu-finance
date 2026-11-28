@@ -69,7 +69,7 @@ export async function getSystemHealthAction(): Promise<SystemHealthData> {
   }
 
   const baseUrl = process.env.NEXTAUTH_URL || "https://edfinance.com.br";
-  const asaasKey = process.env.ASAAS_API_KEY || "";
+  const asaasKey = process.env.ASAAS_CALL_API_KEY || process.env.ASAAS_API_KEY || "";
   const asaasConfigured = asaasKey.trim().length > 10;
   const asaasEnv = process.env.ASAAS_ENVIRONMENT || "sandbox";
 

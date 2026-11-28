@@ -22,6 +22,14 @@ export type ActionResponse =
       success: true;
       enrollmentId: string;
       enrollmentNumber: string;
+      courseName?: string;
+      className?: string;
+      allEnrollments?: {
+        id: string;
+        number: string;
+        courseName: string;
+        className: string;
+      }[];
       message: string;
       emailDispatched?: boolean;
       guardianAccess?: {
@@ -86,33 +94,53 @@ export async function createEnrollmentAction(
   try {
     // 3. Execução Atômica via db.transaction
     const result = await db.transaction(async (tx) => {
-      // 3.1. Localiza a Turma com Curso e Matrículas Ativas
-      const targetClass = await tx.query.classes.findFirst({
-        where: eq(classes.id, data.classId),
-        with: {
-          course: true,
-          enrollments: {
-            where: eq(enrollments.status, "ACTIVE"),
-            columns: { id: true },
+      // 3.1. Localiza a(s) Turma(s) com Curso e Matrículas Ativas (1 ou múltiplos cursos)
+      const requestedClasses: { classId: string; monthlyFee: number }[] =
+        data.selectedClasses && data.selectedClasses.length > 0
+          ? data.selectedClasses.map((item) => ({
+              classId: item.classId,
+              monthlyFee: Number(item.monthlyFee || 0),
+            }))
+          : [
+              {
+                classId: data.classId!,
+                monthlyFee: Number(data.monthlyTuitionFee || 0),
+              },
+            ];
+
+      const resolvedClasses = [];
+      for (const item of requestedClasses) {
+        const targetClass = await tx.query.classes.findFirst({
+          where: eq(classes.id, item.classId),
+          with: {
+            course: true,
+            enrollments: {
+              where: eq(enrollments.status, "ACTIVE"),
+              columns: { id: true },
+            },
           },
-        },
-      });
+        });
 
-      if (!targetClass) {
-        throw new Error("A turma informada não existe ou foi removida.");
+        if (!targetClass) {
+          throw new Error("Uma das turmas selecionadas não existe ou foi removida.");
+        }
+
+        if (!targetClass.isActive) {
+          throw new Error(`A turma "${targetClass.name}" está inativa para novas matrículas.`);
+        }
+
+        const activeEnrollmentsCount = targetClass.enrollments?.length || 0;
+        if (activeEnrollmentsCount >= targetClass.capacity) {
+          throw new Error(
+            `Capacidade esgotada: A turma "${targetClass.name}" já atingiu o limite de ${targetClass.capacity} alunos.`
+          );
+        }
+
+        const fee = item.monthlyFee > 0 ? item.monthlyFee : Number(targetClass.course.basePrice);
+        resolvedClasses.push({ targetClass, fee });
       }
 
-      if (!targetClass.isActive) {
-        throw new Error("A turma selecionada está inativa para novas matrículas.");
-      }
-
-      // Validação de Capacidade de Alunos
-      const activeEnrollmentsCount = targetClass.enrollments?.length || 0;
-      if (activeEnrollmentsCount >= targetClass.capacity) {
-        throw new Error(
-          `Capacidade esgotada: A turma "${targetClass.name}" já atingiu o limite de ${targetClass.capacity} alunos.`
-        );
-      }
+      const primaryClass = resolvedClasses[0].targetClass;
 
       // 3.2. Responsável Legal (Busca por CPF para reaproveitamento cadastral)
       let guardianId: string;
@@ -223,25 +251,26 @@ export async function createEnrollmentAction(
         studentId = newStudent.id;
       }
 
-      // 3.4. Checagem de Matrícula Duplicada
-      const existingEnrollment = await tx.query.enrollments.findFirst({
-        where: and(
-          eq(enrollments.studentId, studentId),
-          eq(enrollments.classId, data.classId),
-          eq(enrollments.status, "ACTIVE")
-        ),
-      });
+      // 3.4. Checagem de Matrícula Duplicada (para todas as turmas selecionadas)
+      for (const { targetClass } of resolvedClasses) {
+        const existingEnrollment = await tx.query.enrollments.findFirst({
+          where: and(
+            eq(enrollments.studentId, studentId),
+            eq(enrollments.classId, targetClass.id),
+            eq(enrollments.status, "ACTIVE")
+          ),
+        });
 
-      if (existingEnrollment) {
-        throw new Error(
-          `O aluno "${data.student.fullName}" já possui matrícula ativa na turma "${targetClass.name}".`
-        );
+        if (existingEnrollment) {
+          throw new Error(
+            `O aluno "${data.student.fullName}" já possui matrícula ativa na turma "${targetClass.name}".`
+          );
+        }
       }
 
-      // 3.5. Criação do Registro de Matrícula
+      // 3.5. Criação do(s) Registro(s) de Matrícula (Suporte a múltiplos cursos)
       const currentYear = new Date().getFullYear();
       const codeSalt = Math.floor(1000 + Math.random() * 9000);
-      const enrollmentNumber = `MAT-${currentYear}-${codeSalt}`;
       const hasEnrollmentFee = data.enrollmentFee > 0;
       const materialFee = data.materialFee || 0;
       const materialInstallments = data.materialInstallments || 1;
@@ -249,22 +278,48 @@ export async function createEnrollmentAction(
       const billingAccount = (data.billingGatewayAccount || "CALL") as "CALL" | "PARTNER";
       const billingAccountLabel = billingAccount === "PARTNER" ? "Curso Parceiro" : "Call Cursos Isolados";
 
-      const [newEnrollment] = await tx
-        .insert(enrollments)
-        .values({
+      const createdEnrollmentRecords = [];
+      for (let idx = 0; idx < resolvedClasses.length; idx++) {
+        const { targetClass, fee } = resolvedClasses[idx];
+        const enrollmentNumber =
+          resolvedClasses.length === 1
+            ? `MAT-${currentYear}-${codeSalt}`
+            : `MAT-${currentYear}-${codeSalt}-${idx + 1}`;
+
+        const [newEnrollmentRecord] = await tx
+          .insert(enrollments)
+          .values({
+            enrollmentNumber,
+            studentId,
+            classId: targetClass.id,
+            status: hasEnrollmentFee ? "PENDING_PAYMENT" : "ACTIVE",
+            enrollmentFee: (data.enrollmentFee / resolvedClasses.length).toFixed(2),
+            isFeePaid: !hasEnrollmentFee,
+            materialFee: (materialFee / resolvedClasses.length).toFixed(2),
+            materialInstallments,
+            discountPercentage: data.discountPercentage.toFixed(2),
+            discountReason: data.discountReason,
+            confirmedAt: hasEnrollmentFee ? null : new Date(),
+          })
+          .returning({ id: enrollments.id });
+
+        createdEnrollmentRecords.push({
+          enrollment: newEnrollmentRecord,
+          targetClass,
+          fee,
           enrollmentNumber,
-          studentId,
-          classId: data.classId,
-          status: hasEnrollmentFee ? "PENDING_PAYMENT" : "ACTIVE",
-          enrollmentFee: data.enrollmentFee.toFixed(2),
-          isFeePaid: !hasEnrollmentFee,
-          materialFee: materialFee.toFixed(2),
-          materialInstallments,
-          discountPercentage: data.discountPercentage.toFixed(2),
-          discountReason: data.discountReason,
-          confirmedAt: hasEnrollmentFee ? null : new Date(),
-        })
-        .returning({ id: enrollments.id });
+        });
+      }
+
+      const primaryEnrollment = createdEnrollmentRecords[0];
+      const newEnrollment = primaryEnrollment.enrollment;
+      const enrollmentNumber = primaryEnrollment.enrollmentNumber;
+
+      const courseNamesDesc = resolvedClasses.map((c) => c.targetClass.course.name).join(" + ");
+      const classNamesDesc = resolvedClasses.map((c) => c.targetClass.name).join(" + ");
+      const totalInstallments = Math.max(
+        ...resolvedClasses.map((c) => c.targetClass.course.durationMonths || 1)
+      );
 
       let enrollmentFeeChargeResult = undefined;
 
@@ -280,7 +335,7 @@ export async function createEnrollmentAction(
             studentId,
             invoiceType: "ENROLLMENT_FEE",
             installmentNumber: 0,
-            totalInstallments: targetClass.course.durationMonths,
+            totalInstallments: primaryClass.course.durationMonths,
             amount: data.enrollmentFee.toFixed(2),
             discountAmount: "0.00",
             finalAmount: data.enrollmentFee.toFixed(2),
@@ -289,7 +344,7 @@ export async function createEnrollmentAction(
             dueDate: todayStr,
             status: "PENDING",
             gateway: "INTERNAL",
-            notes: `Taxa de Matrícula - ${targetClass.name} [Faturamento: ${billingAccountLabel}]`,
+            notes: `Taxa de Matrícula - ${classNamesDesc} [Faturamento: ${billingAccountLabel}]`,
           })
           .returning();
 
@@ -353,7 +408,7 @@ export async function createEnrollmentAction(
             dueDate: todayStr,
             status: "PENDING",
             gateway: "INTERNAL",
-            notes: `Taxa de Material Didático & Apostilas - ${targetClass.name} [Faturamento: ${billingAccountLabel}]`,
+            notes: `Taxa de Material Didático & Apostilas - ${classNamesDesc} [Faturamento: ${billingAccountLabel}]`,
           })
           .returning();
 
@@ -390,13 +445,14 @@ export async function createEnrollmentAction(
 
       // 3.7. Geração Programada das Mensalidades Regulares (Parcelas 1..N)
       // Suporta Parcelamento de Material junto com Mensalidade & Unificação de Boletos Multiturma
-      const course = targetClass.course;
-      const totalInstallments = course.durationMonths;
-      const baseMonthlyPrice = Number(course.basePrice);
+      const totalBaseMonthlyPrice = resolvedClasses.reduce(
+        (sum, item) => sum + (item.fee > 0 ? item.fee : Number(item.targetClass.course.basePrice || 0)),
+        0
+      );
 
       const discountRate = data.discountPercentage / 100;
-      const discountAmount = Number((baseMonthlyPrice * discountRate).toFixed(2));
-      const finalMonthlyTuition = Number((baseMonthlyPrice - discountAmount).toFixed(2));
+      const discountAmount = Number((totalBaseMonthlyPrice * discountRate).toFixed(2));
+      const finalMonthlyTuition = Number((totalBaseMonthlyPrice - discountAmount).toFixed(2));
 
       // Cálculo da cota mensal de material didático (se parcelado junto com as mensalidades)
       let monthlyMaterialRate = 0;
@@ -416,88 +472,20 @@ export async function createEnrollmentAction(
       const [startYear, startMonth] = data.firstInstallmentDate.split("-").map(Number);
       const invoiceRecords = [];
 
-      for (let i = 0; i < totalInstallments; i++) {
-        const targetDate = new Date(startYear, startMonth - 1 + i, 1);
-        const year = targetDate.getFullYear();
-        const month = targetDate.getMonth() + 1;
-
-        const dueDayFormatted = String(data.dueDay).padStart(2, "0");
-        const monthFormatted = String(month).padStart(2, "0");
-        const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
-
-        // Verifica se há fatura pendente de outro cursinho no mesmo mês/ano
-        const existingInvoiceForMonth = existingPendingInvoices.find(
-          (inv) => inv.dueDate.startsWith(`${year}-${monthFormatted}`)
-        );
-
-        // Se unificação estiver habilitada e existir fatura anterior no mesmo mês:
-        if (data.unifyWithExistingInvoices && existingInvoiceForMonth) {
-          const prevFinal = Number(existingInvoiceForMonth.finalAmount);
-          const prevTuition = Number(existingInvoiceForMonth.tuitionAmount || existingInvoiceForMonth.finalAmount);
-          const prevMaterial = Number(existingInvoiceForMonth.materialAmount || 0);
-
-          const combinedTuition = Number((prevTuition + finalMonthlyTuition).toFixed(2));
-          const combinedMaterial = Number((prevMaterial + monthlyMaterialRate).toFixed(2));
-          const combinedTotal = Number((prevFinal + finalMonthlyTuition + monthlyMaterialRate).toFixed(2));
-
-          const unifiedDetails = `Boleto Unificado Multiturma: Mensalidade anterior + ${targetClass.name} (R$ ${finalMonthlyTuition.toFixed(2)})${monthlyMaterialRate > 0 ? ` + Material (R$ ${monthlyMaterialRate.toFixed(2)})` : ""}`;
-
-          // Regenera cobrança no gateway com o valor consolidado somado
-          const unifiedCharge = await BillingGatewayService.createCharge(
-            {
-              id: existingInvoiceForMonth.id,
-              description: `Mensalidade Unificada (Multiturmas) - ${data.student.fullName}`,
-              finalAmount: combinedTotal,
-              dueDate: existingInvoiceForMonth.dueDate,
-              invoiceType: "TUITION",
-            },
-            {
-              name: data.guardian.fullName,
-              cpf: data.guardian.cpf,
-              email: data.guardian.email,
-              phone: data.guardian.phone,
-            },
-            billingAccount
-          );
-
-          // Atualiza a fatura existente para ser o boleto unificado somando as duas turmas
-          await tx
-            .update(invoices)
-            .set({
-              amount: combinedTotal.toFixed(2),
-              finalAmount: combinedTotal.toFixed(2),
-              tuitionAmount: combinedTuition.toFixed(2),
-              materialAmount: combinedMaterial.toFixed(2),
-              isUnified: true,
-              unifiedDetails,
-              notes: `${unifiedDetails} [Faturamento: ${billingAccountLabel}]`,
-              gatewayInvoiceId: unifiedCharge.gatewayInvoiceId,
-              gatewayPaymentUrl: unifiedCharge.gatewayPaymentUrl,
-              pixCopiaECola: unifiedCharge.pixCopiaECola,
-              pixQrCodeUrl: unifiedCharge.pixQrCodeUrl,
-              barcode: unifiedCharge.barcode,
-              lastSyncedAt: new Date(),
-              updatedAt: new Date(),
-            })
-            .where(eq(invoices.id, existingInvoiceForMonth.id));
-
-          continue; // Já unificado no boleto existente somando a mensalidade de ambos!
-        }
-
-        // Fatura regular desta turma (ou primeira do mês)
-        const invoiceId = crypto.randomUUID();
-        const finalInstallmentTotal = Number((finalMonthlyTuition + monthlyMaterialRate).toFixed(2));
-        const chargeDesc = monthlyMaterialRate > 0
-          ? `Mensalidade ${i + 1}/${totalInstallments} (${course.name}) + Material Didático`
-          : `Mensalidade ${i + 1}/${totalInstallments} - ${course.name}`;
-
-        const charge = await BillingGatewayService.createCharge(
+      // =========================================================================
+      // CASO 1: CARTÃO DE CRÉDITO - RECORRÊNCIA MENSAL (ASSINATURA ASAAS)
+      // Todo mês é debitado automaticamente o valor da mensalidade no cartão cadastrado
+      // =========================================================================
+      if (data.billingMethod === "CREDIT_CARD_RECURRENT" && data.creditCard) {
+        const monthlyTotal = Number((finalMonthlyTuition + monthlyMaterialRate).toFixed(2));
+        const subResult = await BillingGatewayService.createSubscriptionCharge(
           {
-            id: invoiceId,
-            description: chargeDesc,
-            finalAmount: finalInstallmentTotal,
-            dueDate: dueDateString,
-            invoiceType: "TUITION",
+            description: `Mensalidade Recorrente - ${classNamesDesc} (${data.student.fullName})`,
+            monthlyAmount: monthlyTotal,
+            nextDueDate: data.firstInstallmentDate,
+            maxPayments: totalInstallments,
+            externalReference: newEnrollment.id,
+            creditCard: data.creditCard,
           },
           {
             name: data.guardian.fullName,
@@ -509,33 +497,251 @@ export async function createEnrollmentAction(
           billingAccount
         );
 
-        invoiceRecords.push({
-          id: invoiceId,
-          enrollmentId: newEnrollment.id,
-          studentId,
-          invoiceType: "TUITION" as const,
-          installmentNumber: i + 1,
-          totalInstallments,
-          amount: (baseMonthlyPrice + monthlyMaterialRate).toFixed(2),
-          discountAmount: discountAmount.toFixed(2),
-          finalAmount: finalInstallmentTotal.toFixed(2),
-          tuitionAmount: finalMonthlyTuition.toFixed(2),
-          materialAmount: monthlyMaterialRate.toFixed(2),
-          isUnified: false,
-          unifiedDetails: null,
-          dueDate: dueDateString,
-          status: "PENDING" as const,
-          gateway: charge.gateway,
-          gatewayInvoiceId: charge.gatewayInvoiceId,
-          gatewayPaymentUrl: charge.gatewayPaymentUrl,
-          pixCopiaECola: charge.pixCopiaECola,
-          pixQrCodeUrl: charge.pixQrCodeUrl,
-          barcode: charge.barcode,
-          notes: monthlyMaterialRate > 0
-            ? `Mensalidade R$ ${finalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)} [Faturamento: ${billingAccountLabel}]`
-            : `Mensalidade regular - ${course.name} [Faturamento: ${billingAccountLabel}]`,
-          lastSyncedAt: new Date(),
-        });
+        const cardLast4 = subResult.cardLast4 || data.creditCard.number.slice(-4);
+
+        for (let i = 0; i < totalInstallments; i++) {
+          const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+          const year = targetDate.getFullYear();
+          const month = targetDate.getMonth() + 1;
+          const dueDayFormatted = String(data.dueDay).padStart(2, "0");
+          const monthFormatted = String(month).padStart(2, "0");
+          const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+
+          invoiceRecords.push({
+            id: crypto.randomUUID(),
+            enrollmentId: newEnrollment.id,
+            studentId,
+            invoiceType: "TUITION" as const,
+            installmentNumber: i + 1,
+            totalInstallments,
+            amount: (totalBaseMonthlyPrice + monthlyMaterialRate).toFixed(2),
+            discountAmount: discountAmount.toFixed(2),
+            finalAmount: monthlyTotal.toFixed(2),
+            tuitionAmount: finalMonthlyTuition.toFixed(2),
+            materialAmount: monthlyMaterialRate.toFixed(2),
+            isUnified: false,
+            unifiedDetails: null,
+            dueDate: dueDateString,
+            status: "PENDING" as const,
+            gateway: subResult.gateway,
+            gatewayInvoiceId: `${subResult.subscriptionId}_${i + 1}`,
+            gatewayPaymentUrl: "",
+            pixCopiaECola: "",
+            pixQrCodeUrl: "",
+            barcode: "",
+            notes: `Débito Automático Recorrente no Cartão (Final ${cardLast4}) [${courseNamesDesc}] [Assinatura Asaas: ${subResult.subscriptionId}]`,
+            lastSyncedAt: new Date(),
+          });
+        }
+      } else if (data.billingMethod === "CREDIT_CARD_INSTALLMENTS") {
+        // =========================================================================
+        // CASO 2: CARTÃO DE CRÉDITO - PARCELAMENTO DO CONTRATO (1x a 12x)
+        // O pai escolhe em quantas parcelas deseja dividir o curso completo
+        // =========================================================================
+        const chosenInstallments = data.creditCardInstallments || totalInstallments;
+        const totalContract = Number(
+          ((finalMonthlyTuition + monthlyMaterialRate) * totalInstallments).toFixed(2)
+        );
+        const installmentValue = Number((totalContract / chosenInstallments).toFixed(2));
+
+        let chargeResult: any = undefined;
+        if (data.creditCard) {
+          chargeResult = await BillingGatewayService.createCharge(
+            {
+              id: crypto.randomUUID(),
+              description: `Cursos Parcelados ${chosenInstallments}x - ${classNamesDesc} (${data.student.fullName})`,
+              finalAmount: totalContract,
+              dueDate: data.firstInstallmentDate,
+              invoiceType: "TUITION",
+              billingType: "CREDIT_CARD",
+              installmentCount: chosenInstallments,
+              creditCard: data.creditCard,
+            },
+            {
+              name: data.guardian.fullName,
+              cpf: data.guardian.cpf,
+              email: data.guardian.email,
+              phone: data.guardian.phone,
+              address: data.guardian.address,
+            },
+            billingAccount
+          );
+        }
+
+        const isPaid = Boolean(chargeResult?.isPaid);
+        const cardLast4 = data.creditCard ? data.creditCard.number.slice(-4) : undefined;
+
+        for (let i = 0; i < chosenInstallments; i++) {
+          const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+          const year = targetDate.getFullYear();
+          const month = targetDate.getMonth() + 1;
+          const dueDayFormatted = String(data.dueDay).padStart(2, "0");
+          const monthFormatted = String(month).padStart(2, "0");
+          const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+
+          invoiceRecords.push({
+            id: crypto.randomUUID(),
+            enrollmentId: newEnrollment.id,
+            studentId,
+            invoiceType: "TUITION" as const,
+            installmentNumber: i + 1,
+            totalInstallments: chosenInstallments,
+            amount: installmentValue.toFixed(2),
+            discountAmount: "0.00",
+            finalAmount: installmentValue.toFixed(2),
+            tuitionAmount: installmentValue.toFixed(2),
+            materialAmount: "0.00",
+            isUnified: false,
+            unifiedDetails: null,
+            dueDate: dueDateString,
+            status: isPaid ? ("PAID" as const) : ("PENDING" as const),
+            gateway:
+              chargeResult?.gateway ||
+              (billingAccount === "PARTNER" ? "ASAAS_PARTNER" : "ASAAS_CALL"),
+            gatewayInvoiceId: chargeResult?.gatewayInvoiceId
+              ? `${chargeResult.gatewayInvoiceId}_${i + 1}`
+              : undefined,
+            gatewayPaymentUrl: chargeResult?.gatewayPaymentUrl || "",
+            pixCopiaECola: "",
+            pixQrCodeUrl: "",
+            barcode: "",
+            notes: `Parcelamento Cartão de Crédito (${i + 1}/${chosenInstallments}x de R$ ${installmentValue.toFixed(2)}) - ${courseNamesDesc}${cardLast4 ? ` [Cartão Final ${cardLast4}]` : ""}`,
+            lastSyncedAt: new Date(),
+          });
+        }
+      } else {
+        // =========================================================================
+        // CASO 3: BOLETO BANCÁRIO & PIX (CARNÊ MENSAL REGULAR)
+        // =========================================================================
+        for (let i = 0; i < totalInstallments; i++) {
+          const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+          const year = targetDate.getFullYear();
+          const month = targetDate.getMonth() + 1;
+
+          const dueDayFormatted = String(data.dueDay).padStart(2, "0");
+          const monthFormatted = String(month).padStart(2, "0");
+          const dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+
+          // Verifica se há fatura pendente de outro cursinho no mesmo mês/ano
+          const existingInvoiceForMonth = existingPendingInvoices.find(
+            (inv) => inv.dueDate.startsWith(`${year}-${monthFormatted}`)
+          );
+
+          // Se unificação estiver habilitada e existir fatura anterior no mesmo mês:
+          if (data.unifyWithExistingInvoices && existingInvoiceForMonth) {
+            const prevFinal = Number(existingInvoiceForMonth.finalAmount);
+            const prevTuition = Number(
+              existingInvoiceForMonth.tuitionAmount || existingInvoiceForMonth.finalAmount
+            );
+            const prevMaterial = Number(existingInvoiceForMonth.materialAmount || 0);
+
+            const combinedTuition = Number((prevTuition + finalMonthlyTuition).toFixed(2));
+            const combinedMaterial = Number((prevMaterial + monthlyMaterialRate).toFixed(2));
+            const combinedTotal = Number(
+              (prevFinal + finalMonthlyTuition + monthlyMaterialRate).toFixed(2)
+            );
+
+            const unifiedDetails = `Boleto Unificado Multiturma: Mensalidade anterior + ${classNamesDesc} (R$ ${finalMonthlyTuition.toFixed(2)})${monthlyMaterialRate > 0 ? ` + Material (R$ ${monthlyMaterialRate.toFixed(2)})` : ""}`;
+
+            // Regenera cobrança no gateway com o valor consolidado somado
+            const unifiedCharge = await BillingGatewayService.createCharge(
+              {
+                id: existingInvoiceForMonth.id,
+                description: `Mensalidade Unificada (${courseNamesDesc}) - ${data.student.fullName}`,
+                finalAmount: combinedTotal,
+                dueDate: existingInvoiceForMonth.dueDate,
+                invoiceType: "TUITION",
+              },
+              {
+                name: data.guardian.fullName,
+                cpf: data.guardian.cpf,
+                email: data.guardian.email,
+                phone: data.guardian.phone,
+              },
+              billingAccount
+            );
+
+            // Atualiza a fatura existente para ser o boleto unificado somando as turmas
+            await tx
+              .update(invoices)
+              .set({
+                amount: combinedTotal.toFixed(2),
+                finalAmount: combinedTotal.toFixed(2),
+                tuitionAmount: combinedTuition.toFixed(2),
+                materialAmount: combinedMaterial.toFixed(2),
+                isUnified: true,
+                unifiedDetails,
+                notes: `${unifiedDetails} [Faturamento: ${billingAccountLabel}]`,
+                gatewayInvoiceId: unifiedCharge.gatewayInvoiceId,
+                gatewayPaymentUrl: unifiedCharge.gatewayPaymentUrl,
+                pixCopiaECola: unifiedCharge.pixCopiaECola,
+                pixQrCodeUrl: unifiedCharge.pixQrCodeUrl,
+                barcode: unifiedCharge.barcode,
+                lastSyncedAt: new Date(),
+                updatedAt: new Date(),
+              })
+              .where(eq(invoices.id, existingInvoiceForMonth.id));
+
+            continue; // Já unificado no boleto existente somando a mensalidade de ambos!
+          }
+
+          // Fatura regular desta turma (ou primeira do mês)
+          const invoiceId = crypto.randomUUID();
+          const finalInstallmentTotal = Number(
+            (finalMonthlyTuition + monthlyMaterialRate).toFixed(2)
+          );
+          const chargeDesc =
+            monthlyMaterialRate > 0
+              ? `Mensalidade ${i + 1}/${totalInstallments} (${courseNamesDesc}) + Material Didático`
+              : `Mensalidade ${i + 1}/${totalInstallments} - ${courseNamesDesc}`;
+
+          const charge = await BillingGatewayService.createCharge(
+            {
+              id: invoiceId,
+              description: chargeDesc,
+              finalAmount: finalInstallmentTotal,
+              dueDate: dueDateString,
+              invoiceType: "TUITION",
+            },
+            {
+              name: data.guardian.fullName,
+              cpf: data.guardian.cpf,
+              email: data.guardian.email,
+              phone: data.guardian.phone,
+              address: data.guardian.address,
+            },
+            billingAccount
+          );
+
+          invoiceRecords.push({
+            id: invoiceId,
+            enrollmentId: newEnrollment.id,
+            studentId,
+            invoiceType: "TUITION" as const,
+            installmentNumber: i + 1,
+            totalInstallments,
+            amount: (totalBaseMonthlyPrice + monthlyMaterialRate).toFixed(2),
+            discountAmount: discountAmount.toFixed(2),
+            finalAmount: finalInstallmentTotal.toFixed(2),
+            tuitionAmount: finalMonthlyTuition.toFixed(2),
+            materialAmount: monthlyMaterialRate.toFixed(2),
+            isUnified: false,
+            unifiedDetails: null,
+            dueDate: dueDateString,
+            status: "PENDING" as const,
+            gateway: charge.gateway,
+            gatewayInvoiceId: charge.gatewayInvoiceId,
+            gatewayPaymentUrl: charge.gatewayPaymentUrl,
+            pixCopiaECola: charge.pixCopiaECola,
+            pixQrCodeUrl: charge.pixQrCodeUrl,
+            barcode: charge.barcode,
+            notes:
+              monthlyMaterialRate > 0
+                ? `Mensalidade R$ ${finalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)} [${courseNamesDesc}] [Faturamento: ${billingAccountLabel}]`
+                : `Mensalidade regular - ${courseNamesDesc} [Faturamento: ${billingAccountLabel}]`,
+            lastSyncedAt: new Date(),
+          });
+        }
       }
 
       // Inserção em lote das mensalidades se houver registros não unificados
@@ -547,8 +753,14 @@ export async function createEnrollmentAction(
         enrollmentId: newEnrollment.id,
         enrollmentNumber,
         totalInstallments,
-        courseName: targetClass.course.name,
-        className: targetClass.name,
+        courseName: courseNamesDesc,
+        className: classNamesDesc,
+        allEnrollments: createdEnrollmentRecords.map((r) => ({
+          id: r.enrollment.id,
+          number: r.enrollmentNumber,
+          courseName: r.targetClass.course.name,
+          className: r.targetClass.name,
+        })),
         guardianAccess: guardianAccessInfo,
         enrollmentFeeCharge: enrollmentFeeChargeResult,
       };
@@ -586,10 +798,13 @@ export async function createEnrollmentAction(
       success: true,
       enrollmentId: result.enrollmentId,
       enrollmentNumber: result.enrollmentNumber,
+      courseName: result.courseName,
+      className: result.className,
+      allEnrollments: result.allEnrollments,
       emailDispatched,
       guardianAccess: result.guardianAccess,
       enrollmentFeeCharge: result.enrollmentFeeCharge,
-      message: `Matrícula ${result.enrollmentNumber} gerada com sucesso! E-mail de confirmação e credenciais de acesso ao portal dos boletos enviados para ${data.guardian.email}.`,
+      message: `Matrícula ${result.enrollmentNumber} gerada com sucesso! (${result.className}). E-mail de confirmação e credenciais de acesso ao portal dos boletos enviados para ${data.guardian.email}.`,
     };
   } catch (error: any) {
     console.error("[createEnrollmentAction Exception]:", error);
