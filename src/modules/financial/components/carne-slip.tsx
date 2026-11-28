@@ -122,12 +122,29 @@ export function CarneSlip({ slip }: CarneSlipProps) {
                     {formatDate(slip.dueDate)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-slate-500">Valor Cobrado:</span>
-                  <span className="font-bold text-slate-900 font-mono">
-                    {formatCurrency(slip.finalAmount)}
-                  </span>
-                </div>
+                {slip.discountAmount > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] text-emerald-800 font-semibold">Até Vencimento:</span>
+                      <span className="font-black text-emerald-700 font-mono">
+                        {formatCurrency(slip.finalAmount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[8px] text-slate-400">Após Vencimento:</span>
+                      <span className="font-bold text-slate-600 font-mono text-[9px]">
+                        {formatCurrency(slip.amount)}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-slate-500">Valor Cobrado:</span>
+                    <span className="font-bold text-slate-900 font-mono">
+                      {formatCurrency(slip.finalAmount)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -198,10 +215,17 @@ export function CarneSlip({ slip }: CarneSlipProps) {
               </span>
             </div>
             <div className="border-l border-slate-200 pl-1.5 pt-1 border-t border-slate-200 bg-emerald-50/60 p-1 rounded">
-              <span className="text-[9px] text-emerald-800 font-bold block uppercase">Valor a Pagar:</span>
+              <span className="text-[9px] text-emerald-800 font-bold block uppercase">
+                {slip.discountAmount > 0 ? "Valor até Vencimento:" : "Valor a Pagar:"}
+              </span>
               <span className="font-black text-emerald-700 text-xs font-mono">
                 {formatCurrency(slip.finalAmount)}
               </span>
+              {slip.discountAmount > 0 && (
+                <span className="block text-[8px] text-slate-500 font-medium">
+                  Após vencimento: {formatCurrency(slip.amount)}
+                </span>
+              )}
             </div>
 
             <div className="col-span-4 pt-1 border-t border-slate-200 flex flex-wrap items-center justify-between gap-1 text-[9px] text-slate-600">
@@ -238,7 +262,11 @@ export function CarneSlip({ slip }: CarneSlipProps) {
               <span>
                 <strong>Estudante:</strong> {slip.student.fullName} (Matrícula: {slip.student.enrollmentNumber})
               </span>
-              <span>Não receber após 60 dias de vencido</span>
+              <span className="text-slate-600 font-medium">
+                {slip.discountAmount > 0
+                  ? `Até o vencimento conceder abatimento de ${formatCurrency(slip.discountAmount)}. Após: ${formatCurrency(slip.amount)}.`
+                  : "Não receber após 60 dias de vencido"}
+              </span>
             </div>
           </div>
 

@@ -446,7 +446,21 @@ export function GuardianPortalClient({
 
                         {/* Valor Total */}
                         <TableCell className="text-right font-bold text-slate-900 text-sm">
-                          {formatCurrency(Number(inv.finalAmount))}
+                          {Number(inv.discountAmount || 0) > 0 && !isPaid ? (
+                            inv.status === "OVERDUE" ? (
+                              <div>
+                                <span className="text-rose-700 font-extrabold">{formatCurrency(Number(inv.amount))}</span>
+                                <span className="text-[10px] text-rose-500 block font-normal">Desconto expirado</span>
+                              </div>
+                            ) : (
+                              <div>
+                                <span className="text-emerald-700 font-extrabold">{formatCurrency(Number(inv.finalAmount))}</span>
+                                <span className="text-[10px] text-slate-400 block font-normal">Após venc.: {formatCurrency(Number(inv.amount))}</span>
+                              </div>
+                            )
+                          ) : (
+                            formatCurrency(Number(inv.finalAmount))
+                          )}
                         </TableCell>
 
                         {/* Status */}
@@ -533,8 +547,19 @@ export function GuardianPortalClient({
               <div>
                 <p className="text-xs text-slate-500 font-medium">Valor da Cobrança:</p>
                 <p className="text-2xl font-black text-slate-900">
-                  {formatCurrency(Number(activePixModal.finalAmount))}
+                  {Number(activePixModal.discountAmount || 0) > 0 && activePixModal.status !== "OVERDUE"
+                    ? formatCurrency(Number(activePixModal.finalAmount))
+                    : Number(activePixModal.discountAmount || 0) > 0 && activePixModal.status === "OVERDUE"
+                    ? formatCurrency(Number(activePixModal.amount))
+                    : formatCurrency(Number(activePixModal.finalAmount))}
                 </p>
+                {Number(activePixModal.discountAmount || 0) > 0 && (
+                  <p className="text-[11px] text-emerald-700 font-medium">
+                    {activePixModal.status === "OVERDUE"
+                      ? `Desconto de pontualidade expirado. Valor normal: ${formatCurrency(Number(activePixModal.amount))}`
+                      : `Desconto de pontualidade até o vencimento (-${formatCurrency(Number(activePixModal.discountAmount))}). Após: ${formatCurrency(Number(activePixModal.amount))}`}
+                  </p>
+                )}
                 <p className="text-xs text-slate-500 mt-1">
                   Vencimento: {formatDate(activePixModal.dueDate)}
                 </p>
@@ -636,8 +661,19 @@ export function GuardianPortalClient({
               <div className="text-center">
                 <p className="text-xs text-slate-500 font-medium">Valor do Boleto:</p>
                 <p className="text-2xl font-black text-slate-900">
-                  {formatCurrency(Number(activeBoletoModal.finalAmount))}
+                  {Number(activeBoletoModal.discountAmount || 0) > 0 && activeBoletoModal.status !== "OVERDUE"
+                    ? formatCurrency(Number(activeBoletoModal.finalAmount))
+                    : Number(activeBoletoModal.discountAmount || 0) > 0 && activeBoletoModal.status === "OVERDUE"
+                    ? formatCurrency(Number(activeBoletoModal.amount))
+                    : formatCurrency(Number(activeBoletoModal.finalAmount))}
                 </p>
+                {Number(activeBoletoModal.discountAmount || 0) > 0 && (
+                  <p className="text-[11px] text-emerald-700 font-medium">
+                    {activeBoletoModal.status === "OVERDUE"
+                      ? `Desconto de pontualidade expirado. Valor normal: ${formatCurrency(Number(activeBoletoModal.amount))}`
+                      : `Desconto de pontualidade até o vencimento (-${formatCurrency(Number(activeBoletoModal.discountAmount))}). Após: ${formatCurrency(Number(activeBoletoModal.amount))}`}
+                  </p>
+                )}
                 <p className="text-xs text-slate-500 mt-1">
                   Vencimento: {formatDate(activeBoletoModal.dueDate)}
                 </p>

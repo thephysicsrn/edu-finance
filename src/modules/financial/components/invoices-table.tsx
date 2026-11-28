@@ -538,7 +538,21 @@ export function InvoicesTable({ initialInvoices }: InvoicesTableProps) {
                 </TableCell>
 
                 <TableCell className="text-right font-bold text-slate-900">
-                  {formatCurrency(inv.finalAmount)}
+                  {Number(inv.discountAmount || 0) > 0 && inv.status !== "PAID" ? (
+                    inv.status === "OVERDUE" ? (
+                      <div>
+                        <span className="text-rose-700">{formatCurrency(inv.amount)}</span>
+                        <span className="text-[10px] text-rose-500 block font-normal">Desconto expirado</span>
+                      </div>
+                    ) : (
+                      <div>
+                        <span className="text-emerald-700">{formatCurrency(inv.finalAmount)}</span>
+                        <span className="text-[10px] text-slate-400 block font-normal">Após venc.: {formatCurrency(inv.amount)}</span>
+                      </div>
+                    )
+                  ) : (
+                    formatCurrency(inv.finalAmount)
+                  )}
                 </TableCell>
 
                 <TableCell className="text-center">

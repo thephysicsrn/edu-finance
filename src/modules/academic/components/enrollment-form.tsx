@@ -31,6 +31,7 @@ import {
   Mail,
   Plus,
   Trash2,
+  Sparkles,
 } from "lucide-react";
 import { EnrollmentReceipt, EnrollmentReceiptData } from "./enrollment-receipt";
 import {
@@ -118,6 +119,10 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const [materialFee, setMaterialFee] = useState<number>(0);
   const materialPaymentMode = "INSTALLMENT_WITH_TUITION" as const;
   const [unifyWithExistingInvoices, setUnifyWithExistingInvoices] = useState<boolean>(true);
+  // Estados para Desconto de Pontualidade (Até a Data de Vencimento)
+  const [discountMode, setDiscountMode] = useState<"UNTIL_DUE_VALUE" | "DISCOUNT_AMOUNT" | "PERCENTAGE">("UNTIL_DUE_VALUE");
+  const [priceUntilDueInput, setPriceUntilDueInput] = useState<string>("");
+  const [discountAmountVal, setDiscountAmountVal] = useState<number>(0);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [dueDay, setDueDay] = useState<number>(10);
   const [firstDate, setFirstDate] = useState<string>(() => {
@@ -272,8 +277,31 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     }),
     1
   );
-  const discountAmount = Number(((basePrice * discountPercent) / 100).toFixed(2));
-  const finalPrice = Number((basePrice - discountAmount).toFixed(2));
+
+  // Cálculo Dinâmico do Desconto de Pontualidade (Até o Vencimento)
+  let finalPrice = basePrice;
+  let discountAmount = 0;
+
+  if (discountMode === "UNTIL_DUE_VALUE") {
+    if (priceUntilDueInput !== "") {
+      const parsedUntilDue = Number(priceUntilDueInput);
+      if (!isNaN(parsedUntilDue) && parsedUntilDue >= 0) {
+        finalPrice = Math.min(parsedUntilDue, basePrice);
+        discountAmount = Number((basePrice - finalPrice).toFixed(2));
+      }
+    }
+  } else if (discountMode === "DISCOUNT_AMOUNT") {
+    discountAmount = Math.min(discountAmountVal, basePrice);
+    finalPrice = Number((basePrice - discountAmount).toFixed(2));
+  } else {
+    // PERCENTAGE
+    discountAmount = Number(((basePrice * (discountPercent / 100)).toFixed(2)));
+    finalPrice = Number((basePrice - discountAmount).toFixed(2));
+  }
+
+  const effectiveDiscountPercent =
+    basePrice > 0 ? Number(((discountAmount / basePrice) * 100).toFixed(2)) : 0;
+
   const totalTuitionContract = Number((finalPrice * durationMonths).toFixed(2));
 
   // Cota mensal de material integrada junto com as mensalidades
@@ -344,8 +372,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         materialInstallments: durationMonths,
         materialPaymentMode,
         unifyWithExistingInvoices,
-        discountPercentage: discountPercent,
-        discountReason: discountPercent > 0 ? "Bolsa de Estudos / Convênio" : undefined,
+        discountAmount,
+        discountPercentage: effectiveDiscountPercent,
+        discountReason: discountAmount > 0 ? "Desconto de Pontualidade (Até o Vencimento)" : undefined,
         dueDay,
         firstInstallmentDate: firstDate,
         isSelfResponsible,
@@ -1095,22 +1124,23 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
             </div>
 
-            {/* Linha 2: Vencimento, Início, Desconto e Material */}
-            <div className="grid gap-4 md:grid-cols-4 pt-3 border-t border-slate-100">
+            {/* Linha 2: Vencimento, Início e Material */}
+            <div className="grid gap-4 md:grid-cols-3 pt-3 border-t border-slate-100">
               <div>
                 <Label htmlFor="dueDay">Dia de Vencimento Mensal *</Label>
                 <select
                   id="dueDay"
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
                   value={dueDay}
                   onChange={(e) => setDueDay(Number(e.target.value))}
                 >
                   <option value={5}>Dia 05 de cada mês</option>
-                  <option value={10}>Dia 10 de cada mês</option>
+                  <option value={10}>Dia 10 de cada mês (Padrão)</option>
                   <option value={15}>Dia 15 de cada mês</option>
                   <option value={20}>Dia 20 de cada mês</option>
                   <option value={25}>Dia 25 de cada mês</option>
                 </select>
+                <span className="text-[11px] text-slate-400">Data limite para o desconto de pontualidade</span>
               </div>
 
               <div>
@@ -1118,39 +1148,194 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 <Input
                   id="firstDate"
                   type="date"
-                  className="w-full"
+                  className="w-full h-9"
                   required
                   value={firstDate}
                   onChange={(e) => setFirstDate(e.target.value)}
                 />
-              </div>
-
-              <div>
-                <Label htmlFor="discount">Bolsa / Desconto Mensal (%)</Label>
-                <Input
-                  id="discount"
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={discountPercent}
-                  onChange={(e) => setDiscountPercent(Number(e.target.value))}
-                />
-                <span className="text-[11px] text-slate-400">Aplicado sobre o valor total</span>
+                <span className="text-[11px] text-slate-400">Início do cronograma de parcelas</span>
               </div>
 
               <div>
                 <Label htmlFor="materialFee" className="flex items-center justify-between">
-                  <span>Taxa de Material (R$) *</span>
+                  <span>Taxa de Material (R$)</span>
                 </Label>
                 <Input
                   id="materialFee"
                   type="number"
                   min={0}
                   step="10"
+                  className="h-9"
                   value={materialFee}
                   onChange={(e) => setMaterialFee(Number(e.target.value))}
                 />
                 <span className="text-[11px] text-amber-700 font-medium">Apostilas & Livros (diluído na mensalidade)</span>
+              </div>
+            </div>
+
+            {/* Bloco de Desconto de Pontualidade (Até a Data de Vencimento) */}
+            <div className="p-4 rounded-xl border border-indigo-200/90 bg-gradient-to-br from-indigo-50/70 via-white to-emerald-50/40 space-y-3.5 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100/80 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="p-1 rounded-md bg-indigo-600 text-white">
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </div>
+                  <div>
+                    <span className="text-xs font-bold text-slate-900 block">
+                      Desconto de Pontualidade (Até o Vencimento)
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      O responsável paga valor reduzido até o dia {dueDay}. Após a data, volta automaticamente para o valor normal.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountMode("UNTIL_DUE_VALUE");
+                      if (priceUntilDueInput === "" && discountAmount > 0) {
+                        setPriceUntilDueInput(String(finalPrice));
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-all ${
+                      discountMode === "UNTIL_DUE_VALUE"
+                        ? "bg-white text-indigo-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Valor até Vencimento (R$)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountMode("DISCOUNT_AMOUNT");
+                      setDiscountAmountVal(discountAmount);
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-all ${
+                      discountMode === "DISCOUNT_AMOUNT"
+                        ? "bg-white text-indigo-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Abatimento em R$
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountMode("PERCENTAGE");
+                      setDiscountPercent(effectiveDiscountPercent);
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-all ${
+                      discountMode === "PERCENTAGE"
+                        ? "bg-white text-indigo-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Porcentagem (%)
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                <div className="md:col-span-5 space-y-1.5">
+                  {discountMode === "UNTIL_DUE_VALUE" && (
+                    <>
+                      <Label htmlFor="untilDuePrice" className="text-xs font-semibold text-slate-700">
+                        Valor da Mensalidade até o Vencimento (R$) *
+                      </Label>
+                      <Input
+                        id="untilDuePrice"
+                        type="number"
+                        min={0}
+                        step="10"
+                        value={priceUntilDueInput !== "" ? priceUntilDueInput : finalPrice}
+                        onChange={(e) => setPriceUntilDueInput(e.target.value)}
+                        placeholder={`Ex: 250 (Normal: ${basePrice})`}
+                        className="bg-white font-bold text-indigo-900 h-9"
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        Exemplo: Digite <strong>250</strong> para cobrar R$ 250,00 até o dia {dueDay} (revertendo para {formatCurrency(basePrice)} após o vencimento).
+                      </p>
+                    </>
+                  )}
+
+                  {discountMode === "DISCOUNT_AMOUNT" && (
+                    <>
+                      <Label htmlFor="discountAmountInput" className="text-xs font-semibold text-slate-700">
+                        Desconto / Abatimento até o Vencimento (R$) *
+                      </Label>
+                      <Input
+                        id="discountAmountInput"
+                        type="number"
+                        min={0}
+                        step="10"
+                        value={discountAmountVal}
+                        onChange={(e) => setDiscountAmountVal(Number(e.target.value))}
+                        placeholder="Ex: 100"
+                        className="bg-white font-bold text-indigo-900 h-9"
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        Valor deduzido caso o pagamento ocorra até a data de vencimento.
+                      </p>
+                    </>
+                  )}
+
+                  {discountMode === "PERCENTAGE" && (
+                    <>
+                      <Label htmlFor="discountPercentInput" className="text-xs font-semibold text-slate-700">
+                        Bolsa / Desconto até o Vencimento (%) *
+                      </Label>
+                      <Input
+                        id="discountPercentInput"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={discountPercent}
+                        onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                        placeholder="Ex: 15"
+                        className="bg-white font-bold text-indigo-900 h-9"
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        Percentual aplicado sobre a mensalidade normal do curso.
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                {/* Card Comparativo Visual: Até o Vencimento vs Após o Vencimento */}
+                <div className="md:col-span-7">
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-0.5">
+                      <span className="text-[10px] uppercase font-bold text-emerald-800 flex items-center gap-1">
+                        <Check className="h-3 w-3 text-emerald-600" />
+                        Até o Vencimento (Dia {dueDay}):
+                      </span>
+                      <p className="text-lg font-black text-emerald-700">
+                        {formatCurrency(finalPrice + monthlyMaterial)}
+                      </p>
+                      <span className="text-[10px] text-emerald-600 block">
+                        {discountAmount > 0
+                          ? `Desconto de ${formatCurrency(discountAmount)} (${effectiveDiscountPercent}%)`
+                          : "Sem desconto de pontualidade"}
+                      </span>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                      <span className="text-[10px] uppercase font-bold text-slate-600 flex items-center gap-1">
+                        <AlertCircle className="h-3 w-3 text-amber-600" />
+                        Após o Vencimento:
+                      </span>
+                      <p className="text-lg font-black text-slate-800">
+                        {formatCurrency(basePrice + monthlyMaterial)}
+                      </p>
+                      <span className="text-[10px] text-rose-600 block font-medium">
+                        Valor normal (+ 2% multa e 1% a.m.)
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1476,15 +1661,23 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 <p className="text-sm font-bold text-slate-900">
                   {formatCurrency(finalPrice)}
                 </p>
-                <span className="text-[10px] text-slate-400">({durationMonths} parcelas)</span>
+                <span className="text-[10px] text-slate-400">
+                  {discountAmount > 0
+                    ? `Até dia ${dueDay} (Normal: ${formatCurrency(basePrice)})`
+                    : `(${durationMonths} parcelas)`}
+                </span>
               </div>
 
               <div>
-                <p className="text-xs text-slate-500 font-medium">Desconto / Bolsa:</p>
-                <Badge variant={discountPercent > 0 ? "success" : "secondary"}>
-                  {discountPercent}% {discountAmount > 0 ? `(-${formatCurrency(discountAmount)})` : ""}
+                <p className="text-xs text-slate-500 font-medium">Desconto de Pontualidade:</p>
+                <Badge variant={discountAmount > 0 ? "success" : "secondary"}>
+                  {discountAmount > 0
+                    ? `-${formatCurrency(discountAmount)} (${effectiveDiscountPercent}%)`
+                    : "Sem desconto"}
                 </Badge>
-                <span className="text-[10px] text-slate-400 block mt-0.5">Sobre o valor base</span>
+                <span className="text-[10px] text-slate-400 block mt-0.5">
+                  {discountAmount > 0 ? `Válido até o dia ${dueDay}` : "Valor integral"}
+                </span>
               </div>
 
               <div>
@@ -1517,6 +1710,8 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                     ? "Cartão de Crédito"
                     : billingMethod === "CREDIT_CARD_RECURRENT"
                     ? "Débito Automático Asaas"
+                    : discountAmount > 0
+                    ? `Até dia ${dueDay} (Após: ${formatCurrency(basePrice + monthlyMaterial)})`
                     : monthlyMaterial > 0
                     ? "Curso + Material"
                     : "Mensalidade Integral"}

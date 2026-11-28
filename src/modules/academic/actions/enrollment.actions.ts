@@ -445,15 +445,24 @@ export async function createEnrollmentAction(
       }
 
       // 3.7. Geração Programada das Mensalidades Regulares (Parcelas 1..N)
-      // Suporta Parcelamento de Material junto com Mensalidade & Unificação de Boletos Multiturma
+      // Suporta Desconto de Pontualidade (Até o Vencimento), Parcelamento de Material & Multiturma
       const totalBaseMonthlyPrice = resolvedClasses.reduce(
         (sum, item) => sum + (item.fee > 0 ? item.fee : Number(item.targetClass.course.basePrice || 0)),
         0
       );
 
-      const discountRate = data.discountPercentage / 100;
-      const discountAmount = Number((totalBaseMonthlyPrice * discountRate).toFixed(2));
+      // Cálculo do Desconto de Pontualidade (em Reais R$ ou %)
+      let calculatedDiscountAmount = 0;
+      if (data.discountAmount && data.discountAmount > 0) {
+        calculatedDiscountAmount = Math.min(Number(data.discountAmount), totalBaseMonthlyPrice);
+      } else if (data.discountPercentage && data.discountPercentage > 0) {
+        calculatedDiscountAmount = Number(((totalBaseMonthlyPrice * data.discountPercentage) / 100).toFixed(2));
+      }
+
+      const discountAmount = calculatedDiscountAmount;
       const finalMonthlyTuition = Number((totalBaseMonthlyPrice - discountAmount).toFixed(2));
+      const effectiveDiscountPercent =
+        totalBaseMonthlyPrice > 0 ? Number(((discountAmount / totalBaseMonthlyPrice) * 100).toFixed(2)) : 0;
 
       // Cálculo da cota mensal de material didático (se parcelado junto com as mensalidades)
       let monthlyMaterialRate = 0;
@@ -704,11 +713,16 @@ export async function createEnrollmentAction(
 
           // Fatura regular desta turma (ou primeira do mês)
           const invoiceId = crypto.randomUUID();
+          const nominalInstallmentTotal = Number(
+            (totalBaseMonthlyPrice + monthlyMaterialRate).toFixed(2)
+          );
           const finalInstallmentTotal = Number(
             (finalMonthlyTuition + monthlyMaterialRate).toFixed(2)
           );
           const chargeDesc =
-            monthlyMaterialRate > 0
+            discountAmount > 0
+              ? `Mensalidade ${i + 1}/${totalInstallments} (${courseNamesDesc}) - Desconto de pontualidade até o vencimento`
+              : monthlyMaterialRate > 0
               ? `Mensalidade ${i + 1}/${totalInstallments} (${courseNamesDesc}) + Material Didático`
               : `Mensalidade ${i + 1}/${totalInstallments} - ${courseNamesDesc}`;
 
@@ -716,6 +730,8 @@ export async function createEnrollmentAction(
             {
               id: invoiceId,
               description: chargeDesc,
+              amount: nominalInstallmentTotal,
+              discountAmount: discountAmount,
               finalAmount: finalInstallmentTotal,
               dueDate: dueDateString,
               invoiceType: "TUITION",
@@ -737,7 +753,7 @@ export async function createEnrollmentAction(
             invoiceType: "TUITION" as const,
             installmentNumber: i + 1,
             totalInstallments,
-            amount: (totalBaseMonthlyPrice + monthlyMaterialRate).toFixed(2),
+            amount: nominalInstallmentTotal.toFixed(2),
             discountAmount: discountAmount.toFixed(2),
             finalAmount: finalInstallmentTotal.toFixed(2),
             tuitionAmount: finalMonthlyTuition.toFixed(2),
@@ -753,7 +769,9 @@ export async function createEnrollmentAction(
             pixQrCodeUrl: charge.pixQrCodeUrl,
             barcode: charge.barcode,
             notes:
-              monthlyMaterialRate > 0
+              discountAmount > 0
+                ? `Mensalidade com desconto até o vencimento: R$ ${finalInstallmentTotal.toFixed(2)} (Valor normal após vencimento: R$ ${nominalInstallmentTotal.toFixed(2)}) [${courseNamesDesc}] [Faturamento: ${billingAccountLabel}]`
+                : monthlyMaterialRate > 0
                 ? `Mensalidade R$ ${finalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)} [${courseNamesDesc}] [Faturamento: ${billingAccountLabel}]`
                 : `Mensalidade regular - ${courseNamesDesc} [Faturamento: ${billingAccountLabel}]`,
             lastSyncedAt: new Date(),

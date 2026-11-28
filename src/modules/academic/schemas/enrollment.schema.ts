@@ -76,7 +76,9 @@ export const createEnrollmentSchema = z
       "INSTALLMENT_SEPARATE",     // Parcelado em parcelas exclusivas de material
     ]).default("INSTALLMENT_WITH_TUITION"),
     unifyWithExistingInvoices: z.boolean().default(true).optional(),
+    discountAmount: z.coerce.number().min(0, "Desconto não pode ser negativo").default(0).optional(),
     discountPercentage: z.coerce.number().min(0, "Desconto não pode ser negativo").max(100, "Desconto máximo é 100%").default(0),
+    discountType: z.enum(["FIXED", "PERCENTAGE"]).default("FIXED").optional(),
     discountReason: z.string().optional(),
 
     dueDay: z.coerce.number().int().min(1, "Dia mínimo é 1").max(28, "Dia de vencimento deve ser até 28"),

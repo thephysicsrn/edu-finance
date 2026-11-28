@@ -34,6 +34,8 @@ export class BillingGatewayService {
       id: string;
       description: string;
       finalAmount: number;
+      amount?: number;
+      discountAmount?: number;
       dueDate: string;
       invoiceType: "ENROLLMENT_FEE" | "TUITION" | "MATERIAL" | "RENEGOTIATION";
       billingType?: "UNDEFINED" | "BOLETO" | "PIX" | "CREDIT_CARD";
@@ -54,6 +56,25 @@ export class BillingGatewayService {
       sanitizedDueDate = todayStr;
     }
 
+    // Suporte ao Desconto de Pontualidade (Até a Data de Vencimento)
+    // Se houver desconto de pontualidade configurado (ex: nominal R$ 350, desconto R$ 100, até o vencimento R$ 250),
+    // o Asaas recebe o valor integral R$ 350 + regra de desconto até o dia do vencimento (dueDateLimitDays = 0).
+    const hasDiscount = Boolean(
+      invoice.discountAmount &&
+      invoice.discountAmount > 0 &&
+      invoice.amount &&
+      invoice.amount > invoice.finalAmount
+    );
+
+    const chargeValue = hasDiscount ? Number(invoice.amount!.toFixed(2)) : Number(invoice.finalAmount.toFixed(2));
+    const asaasDiscount = hasDiscount
+      ? {
+          value: Number(invoice.discountAmount!.toFixed(2)),
+          dueDateLimitDays: 0, // Desconto concedido até o dia do vencimento!
+          type: "FIXED" as const,
+        }
+      : undefined;
+
     // 1. Caso haja chave de API configurada para o Asaas (Sandbox ou Produção)
     if (AsaasService.isConfigured(account)) {
       try {
@@ -72,7 +93,7 @@ export class BillingGatewayService {
         const payment = await AsaasService.createPayment({
           customerId: asaasCustomer.id,
           billingType: invoice.billingType || "UNDEFINED",
-          value: invoice.finalAmount,
+          value: chargeValue,
           dueDate: sanitizedDueDate,
           description: invoice.description,
           externalReference: invoice.id,
@@ -88,6 +109,7 @@ export class BillingGatewayService {
           },
           fine: { value: 2.0 },
           interest: { value: 1.0 },
+          discount: asaasDiscount,
         }, account);
 
         // 1.3 Busca os dados de QR Code PIX
