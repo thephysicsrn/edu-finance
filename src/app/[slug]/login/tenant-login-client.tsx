@@ -65,26 +65,6 @@ export function TenantLoginClient({ tenant }: TenantLoginClientProps) {
     }
   }
 
-  function setFastRole(role: "admin" | "secretaria" | "professor" | "pai" | "ti") {
-    if (role === "ti") {
-      setEmail("ti@edfinance.com.br");
-      setPassword("admin123");
-    } else if (role === "admin") {
-      setEmail("admin@edufinance.com.br");
-      setPassword("admin123");
-    } else if (role === "secretaria") {
-      setEmail("secretaria@cursinhopro.com.br");
-      setPassword("sec123");
-    } else if (role === "professor") {
-      setEmail("professor@cursinhopro.com.br");
-      setPassword("prof123");
-    } else if (role === "pai") {
-      setEmail("responsavel@cursinhopro.com.br");
-      setPassword("pai123");
-    }
-    setError(null);
-  }
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8 selection:bg-[#0052ff] selection:text-white">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
@@ -187,50 +167,6 @@ export function TenantLoginClient({ tenant }: TenantLoginClientProps) {
               )}
             </Button>
           </form>
-
-          {/* Atalhos Rápidos de Acesso para Demonstração */}
-          <div className="mt-6 pt-6 border-t border-slate-100">
-            <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-center mb-3">
-              Acesso Rápido de Testes (Demonstração)
-            </p>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setFastRole("ti")}
-                className="col-span-2 p-2 rounded-lg border border-blue-200 hover:border-blue-300 bg-blue-50/70 hover:bg-blue-100/80 font-bold text-[#0052ff] text-center transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                💻 Administrador de TI (DevOps)
-              </button>
-              <button
-                type="button"
-                onClick={() => setFastRole("secretaria")}
-                className="p-2 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 text-left transition-colors cursor-pointer"
-              >
-                👩‍💼 Secretaria
-              </button>
-              <button
-                type="button"
-                onClick={() => setFastRole("admin")}
-                className="p-2 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 text-left transition-colors cursor-pointer"
-              >
-                👑 Coordenação
-              </button>
-              <button
-                type="button"
-                onClick={() => setFastRole("professor")}
-                className="p-2 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 text-left transition-colors cursor-pointer"
-              >
-                👨‍🏫 Professor
-              </button>
-              <button
-                type="button"
-                onClick={() => setFastRole("pai")}
-                className="p-2 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 text-left transition-colors cursor-pointer"
-              >
-                👨‍👧 Responsável
-              </button>
-            </div>
-          </div>
         </div>
 
         {/* Rodapé Powered by Edu.Finance */}
