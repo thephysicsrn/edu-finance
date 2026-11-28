@@ -116,9 +116,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
 
   const [enrollmentFee, setEnrollmentFee] = useState<number>(0);
   const [materialFee, setMaterialFee] = useState<number>(0);
-  const [materialPaymentMode, setMaterialPaymentMode] = useState<
-    "INSTALLMENT_WITH_TUITION" | "SEPARATE_AT_ENROLLMENT" | "INSTALLMENT_SEPARATE"
-  >("INSTALLMENT_WITH_TUITION");
+  const materialPaymentMode = "INSTALLMENT_WITH_TUITION" as const;
   const [unifyWithExistingInvoices, setUnifyWithExistingInvoices] = useState<boolean>(true);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [dueDay, setDueDay] = useState<number>(10);
@@ -274,11 +272,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const finalPrice = Number((basePrice - discountAmount).toFixed(2));
   const totalTuitionContract = Number((finalPrice * durationMonths).toFixed(2));
 
-  // Cota mensal de material se parcelado junto com as mensalidades
+  // Cota mensal de material integrada junto com as mensalidades
   const monthlyMaterial =
-    materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0
-      ? Number((materialFee / durationMonths).toFixed(2))
-      : 0;
+    materialFee > 0 ? Number((materialFee / durationMonths).toFixed(2)) : 0;
   const finalCombinedMonthlyInvoice = Number((finalPrice + monthlyMaterial).toFixed(2));
   const grandTotal = Number((totalTuitionContract + materialFee).toFixed(2));
 
@@ -1150,33 +1146,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   value={materialFee}
                   onChange={(e) => setMaterialFee(Number(e.target.value))}
                 />
-                <span className="text-[11px] text-amber-700 font-medium">Apostilas & Livros</span>
-              </div>
-            </div>
-
-            {/* Linha 3: Cobrança do Material Didático */}
-            <div className="grid gap-4 md:grid-cols-2 pt-2">
-              <div>
-                <Label htmlFor="materialMode">Forma de Cobrança do Material Didático</Label>
-                <select
-                  id="materialMode"
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  value={materialPaymentMode}
-                  onChange={(e) => setMaterialPaymentMode(e.target.value as any)}
-                >
-                  <option value="INSTALLMENT_WITH_TUITION">
-                    Parcelar junto com as mensalidades ({durationMonths}x de {formatCurrency(materialFee > 0 ? materialFee / durationMonths : 0)}/mês)
-                  </option>
-                  <option value="SEPARATE_AT_ENROLLMENT">
-                    À vista no ato da matrícula
-                  </option>
-                  <option value="INSTALLMENT_SEPARATE">
-                    Parcelas exclusivas de material
-                  </option>
-                </select>
-                <span className="text-[11px] text-slate-400">
-                  Separado na contabilidade
-                </span>
+                <span className="text-[11px] text-amber-700 font-medium">Apostilas & Livros (diluído na mensalidade)</span>
               </div>
             </div>
 
@@ -1519,9 +1489,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   {formatCurrency(materialFee)}
                 </p>
                 <span className="text-[10px] text-slate-500">
-                  {materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0
+                  {materialFee > 0
                     ? `+${formatCurrency(monthlyMaterial)}/mês`
-                    : "À vista"}
+                    : "Sem taxa"}
                 </span>
               </div>
 
