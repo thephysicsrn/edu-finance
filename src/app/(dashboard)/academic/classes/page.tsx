@@ -2,10 +2,12 @@ import { db } from "@/db";
 import { classes, courses, enrollments } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ClassesPageClient } from "@/modules/academic/components/classes-page-client";
+import { auth } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function ClassesPage() {
+  const session = await auth();
   let classList: any[] = [];
   let courseList: any[] = [];
 
@@ -84,6 +86,7 @@ export default async function ClassesPage() {
     <ClassesPageClient
       initialClasses={classList}
       availableCourses={formattedCourses}
+      userRole={session?.user?.role}
     />
   );
 }

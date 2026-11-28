@@ -1,7 +1,8 @@
 "use server";
 
 import { db } from "@/db";
-import { classes, courses } from "@/db/schema";
+import { classes, courses, enrollments } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -18,12 +19,19 @@ const createClassSchema = z.object({
 
 export type CreateClassInput = z.infer<typeof createClassSchema>;
 
+/**
+ * Criação de Turma — Exclusivo para Coordenação (ADMIN)
+ */
 export async function createClassAction(input: CreateClassInput) {
   try {
     const session = await auth();
-    if (session?.user?.role !== "ADMIN" && session?.user?.role !== "SECRETARY") {
-      // Permite se não houver sessão para não bloquear em demo, mas loga
-      console.warn("[Auth]: Operação de criação de turma.");
+
+    // Apenas a Coordenação (ADMIN) pode criar turmas
+    if (session?.user?.role !== "ADMIN") {
+      return {
+        success: false,
+        error: "Acesso não autorizado. Apenas a Coordenação tem permissão para criar turmas.",
+      };
     }
 
     const validated = createClassSchema.parse(input);
@@ -57,6 +65,73 @@ export async function createClassAction(input: CreateClassInput) {
     return {
       success: false,
       error: error?.message || "Erro ao criar turma. Verifique os dados enviados.",
+    };
+  }
+}
+
+/**
+ * Exclusão de Turma — Exclusivo para Coordenação (ADMIN)
+ */
+export async function deleteClassAction(classId: string) {
+  try {
+    const session = await auth();
+
+    // Apenas a Coordenação (ADMIN) pode excluir turmas
+    if (session?.user?.role !== "ADMIN") {
+      return {
+        success: false,
+        error: "Acesso não autorizado. Apenas a Coordenação tem permissão para excluir turmas.",
+      };
+    }
+
+    if (!classId) {
+      return {
+        success: false,
+        error: "Identificador da turma inválido.",
+      };
+    }
+
+    // 1. Verifica se a turma existe
+    const targetClass = await db.query.classes.findFirst({
+      where: eq(classes.id, classId),
+    });
+
+    if (!targetClass) {
+      return {
+        success: false,
+        error: "Turma não encontrada no banco de dados.",
+      };
+    }
+
+    // 2. Trava de Segurança: Não permite excluir turmas que já possuem alunos matriculados
+    const activeEnrollments = await db.query.enrollments.findMany({
+      where: eq(enrollments.classId, classId),
+    });
+
+    if (activeEnrollments.length > 0) {
+      return {
+        success: false,
+        error: `Não é possível excluir a turma "${targetClass.name}" pois ela possui ${activeEnrollments.length} aluno(s) vinculado(s). Transfira os alunos antes de prosseguir com a exclusão.`,
+      };
+    }
+
+    // 3. Exclui a turma
+    await db.delete(classes).where(eq(classes.id, classId));
+
+    revalidatePath("/academic/classes");
+    revalidatePath("/academic/enrollments/new");
+    revalidatePath("/academic/students");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      message: `Turma "${targetClass.name}" excluída com sucesso!`,
+    };
+  } catch (error: any) {
+    console.error("[deleteClassAction error]:", error);
+    return {
+      success: false,
+      error: error?.message || "Erro ao excluir turma.",
     };
   }
 }

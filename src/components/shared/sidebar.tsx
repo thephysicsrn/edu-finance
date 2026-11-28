@@ -104,7 +104,7 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
             category: "Portal da Família",
             items: [
               {
-                name: "Mensalidades do Filho",
+                name: "Portal do Responsável",
                 href: "/portal-do-responsavel",
                 icon: ShieldCheck,
               },
@@ -125,15 +125,6 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
                 href: "/dashboard",
                 icon: LayoutDashboard,
               },
-              ...(role !== "TEACHER"
-                ? [
-                    {
-                      name: "Portal do Responsável",
-                      href: "/portal-do-responsavel",
-                      icon: ShieldCheck,
-                    },
-                  ]
-                : []),
             ],
           },
           {
