@@ -72,6 +72,13 @@ env:
       - BUILD
       - RUNTIME
 
+  # Asaas API Key Oficial para Cursos Parceiros
+  - variable: ASAAS_PARTNER_API_KEY
+    secret: ASAAS_PARTNER_API_KEY
+    availability:
+      - BUILD
+      - RUNTIME
+
   # Resend API Key para E-mails Transacionais de Matrícula e Acesso aos Boletos
   - variable: RESEND_API_KEY
     secret: RESEND_API_KEY
