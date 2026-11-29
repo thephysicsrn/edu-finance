@@ -1,7 +1,7 @@
 import NextAuth, { type DefaultSession } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { users, guardians } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
@@ -36,13 +36,25 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
 
-        const email = String(credentials.email).trim().toLowerCase();
+        const rawLogin = String(credentials.email).trim().toLowerCase();
         const password = String(credentials.password).trim();
 
-        // Busca no banco de dados com hash seguro bcrypt
+        // Suporte flexível a login por E-mail ou por CPF do Responsável
         try {
+          let targetEmail = rawLogin;
+
+          const cleanCpf = rawLogin.replace(/\D/g, "");
+          if (cleanCpf.length === 11 && !rawLogin.includes("@")) {
+            const guardian = await db.query.guardians.findFirst({
+              where: eq(guardians.cpf, cleanCpf),
+            });
+            if (guardian?.email) {
+              targetEmail = guardian.email.trim().toLowerCase();
+            }
+          }
+
           const user = await db.query.users.findFirst({
-            where: eq(users.email, email),
+            where: eq(users.email, targetEmail),
           });
 
           if (!user || !user.passwordHash || !user.isActive) {

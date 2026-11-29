@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { guardians, students, enrollments, classes, invoices } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
@@ -14,20 +15,26 @@ export default async function GuardianPortalPage() {
   const session = await auth();
   const user = session?.user;
 
+  // Exige autenticação prévia: se o responsável não estiver logado, redireciona para a tela de login
+  if (!user) {
+    redirect("/login?portal=responsavel");
+  }
+
   let guardianData = null;
   let studentsData: GuardianStudentInfo[] = [];
   let invoicesData: GuardianInvoice[] = [];
 
   try {
-    // 1. Localiza o responsável (pelo email do login ou o primeiro do banco)
+    // 1. Localiza o responsável (pelo email do login ou, se for equipe administrativa, o primeiro cadastrado)
     let guardianRecord = null;
-    if (user?.email) {
+    if (user.email) {
       guardianRecord = await db.query.guardians.findFirst({
         where: eq(guardians.email, user.email),
       });
     }
 
-    if (!guardianRecord) {
+    // Apenas Administradores e Secretaria podem visualizar dados de outros alunos caso não tenham cadastro de pai
+    if (!guardianRecord && (user.role === "ADMIN" || user.role === "SECRETARY")) {
       guardianRecord = await db.query.guardians.findFirst();
     }
 
