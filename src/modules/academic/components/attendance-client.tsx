@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { saveAttendanceAction } from "../actions/attendance.actions";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Users,
+  Printer,
 } from "lucide-react";
 
 export interface AttendanceStudent {
@@ -205,23 +207,43 @@ export function AttendanceClient({
             Registro de presenças, faltas e justificativas por aula e professor.
           </p>
         </div>
-        <Button
-          onClick={handleSaveAttendance}
-          disabled={isPending || studentsList.length === 0}
-          className="gap-2 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
-        >
-          {isPending ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Gravando Chamada...
-            </>
-          ) : (
-            <>
-              <Save className="h-4 w-4" />
-              Salvar Frequência
-            </>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {(currentUserRole === "ADMIN" || currentUserRole === "SECRETARY") && (
+            <Link
+              href={
+                currentClass?.id
+                  ? `/academic/attendance/print?classId=${currentClass.id}`
+                  : "/academic/attendance/print"
+              }
+            >
+              <Button
+                type="button"
+                variant="outline"
+                className="gap-2 cursor-pointer border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+              >
+                <Printer className="h-4 w-4" />
+                Lista p/ Assinatura (PDF)
+              </Button>
+            </Link>
           )}
-        </Button>
+          <Button
+            onClick={handleSaveAttendance}
+            disabled={isPending || studentsList.length === 0}
+            className="gap-2 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
+          >
+            {isPending ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Gravando Chamada...
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4" />
+                Salvar Frequência
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {feedback && (

@@ -77,13 +77,16 @@ interface StudentsTableProps {
   initialStudents: StudentItem[];
   availableClasses: AvailableClassOption[];
   initialClassFilter?: string;
+  userRole?: string;
 }
 
 export function StudentsTable({
   initialStudents,
   availableClasses,
   initialClassFilter = "ALL",
+  userRole,
 }: StudentsTableProps) {
+  const canPrintAttendance = userRole === "ADMIN" || userRole === "SECRETARY";
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>(initialClassFilter);
 
@@ -146,6 +149,29 @@ export function StudentsTable({
               </option>
             ))}
           </select>
+
+          {canPrintAttendance && (
+            <Link
+              href={
+                selectedClassFilter !== "ALL"
+                  ? `/academic/attendance/print?classId=${selectedClassFilter}`
+                  : "/academic/attendance/print?classId=ALL"
+              }
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 cursor-pointer whitespace-nowrap"
+                title="Gerar lista de presença com espaço para assinatura dos alunos desta seleção"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                {selectedClassFilter !== "ALL"
+                  ? "Imprimir Presença da Turma"
+                  : "Imprimir Presença (Geral)"}
+              </Button>
+            </Link>
+          )}
         </div>
         <p className="text-xs text-slate-500 whitespace-nowrap">
           Exibindo <span className="font-semibold text-slate-800">{filteredStudents.length}</span> alunos

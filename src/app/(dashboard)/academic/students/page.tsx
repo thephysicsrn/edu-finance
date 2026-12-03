@@ -1,8 +1,9 @@
 import { db } from "@/db";
 import { students, classes } from "@/db/schema";
+import { auth } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Users, UserPlus } from "lucide-react";
+import { Users, UserPlus, Printer } from "lucide-react";
 import Link from "next/link";
 import { StudentsTable } from "@/modules/academic/components/students-table";
 
@@ -13,6 +14,10 @@ export default async function StudentsPage({
 }: {
   searchParams?: Promise<{ classId?: string }>;
 }) {
+  const session = await auth();
+  const userRole = session?.user?.role;
+  const canPrintAttendance = userRole === "ADMIN" || userRole === "SECRETARY";
+
   const params = await searchParams;
   const initialClassFilter = params?.classId || "ALL";
 
@@ -146,7 +151,7 @@ export default async function StudentsPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
             <Users className="h-6 w-6 text-indigo-600" />
@@ -156,12 +161,28 @@ export default async function StudentsPage({
             Listagem geral de alunos matriculados, gestão multiturma e transferência de sala.
           </p>
         </div>
-        <Link href="/academic/enrollments/new">
-          <Button className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
-            <UserPlus className="h-4 w-4" />
-            Nova Matrícula
-          </Button>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canPrintAttendance && (
+            <Link
+              href={
+                initialClassFilter && initialClassFilter !== "ALL"
+                  ? `/academic/attendance/print?classId=${initialClassFilter}`
+                  : "/academic/attendance/print"
+              }
+            >
+              <Button variant="outline" className="gap-2 border-indigo-200 text-indigo-700 hover:bg-indigo-50 cursor-pointer">
+                <Printer className="h-4 w-4" />
+                Lista de Presença (PDF)
+              </Button>
+            </Link>
+          )}
+          <Link href="/academic/enrollments/new">
+            <Button className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer">
+              <UserPlus className="h-4 w-4" />
+              Nova Matrícula
+            </Button>
+          </Link>
+        </div>
       </div>
 
       <Card className="border-slate-200 shadow-sm">
@@ -178,6 +199,7 @@ export default async function StudentsPage({
             initialStudents={studentList}
             availableClasses={availableClasses}
             initialClassFilter={initialClassFilter}
+            userRole={userRole}
           />
         </CardContent>
       </Card>

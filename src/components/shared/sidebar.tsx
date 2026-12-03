@@ -16,6 +16,7 @@ import {
   X,
   ShieldCheck,
   Server,
+  Printer,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EduFinanceLogo } from "@/components/shared/logo";
@@ -136,6 +137,9 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
               { name: "Alunos & Cadastros", href: "/academic/students", icon: Users },
               { name: "Cursos e Turmas", href: "/academic/classes", icon: BookOpen },
               { name: "Diário de Frequência", href: "/academic/attendance", icon: CalendarCheck },
+              ...(role === "ADMIN" || role === "SECRETARY"
+                ? [{ name: "Lista de Presença (PDF)", href: "/academic/attendance/print", icon: Printer }]
+                : []),
             ],
           },
           // Professores NÃO possuem acesso a dados financeiros
@@ -185,7 +189,7 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
       {/* Backdrop para Telas Mobile */}
       {isOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 lg:hidden transition-opacity"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 lg:hidden transition-opacity print:hidden"
           onClick={onClose}
           aria-hidden="true"
         />
@@ -194,7 +198,7 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
       {/* Menu Lateral Responsivo */}
       <aside
         className={cn(
-          "w-64 border-r border-slate-200 bg-white flex flex-col h-screen fixed left-0 top-0 z-50 transition-transform duration-200 ease-in-out lg:translate-x-0 lg:z-30",
+          "w-64 border-r border-slate-200 bg-white flex flex-col h-screen fixed left-0 top-0 z-50 transition-transform duration-200 ease-in-out lg:translate-x-0 lg:z-30 print:hidden",
           isOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full lg:translate-x-0"
         )}
       >

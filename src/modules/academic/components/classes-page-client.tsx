@@ -19,6 +19,7 @@ import {
   Loader2,
   X,
   ShieldAlert,
+  Printer,
 } from "lucide-react";
 import { CreateClassModal, CourseOption } from "./create-class-modal";
 import { deleteClassAction } from "../actions/class.actions";
@@ -219,8 +220,8 @@ export function ClassesPageClient({
                   </div>
                 </div>
 
-                <div className="flex gap-2 pt-2">
-                  <Link href={`/academic/enrollments/new?classId=${item.id}`} className="flex-1">
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <Link href={`/academic/enrollments/new?classId=${item.id}`} className="flex-1 min-w-[140px]">
                     <Button variant="default" size="sm" className="w-full text-xs">
                       Matricular nesta Turma
                     </Button>
@@ -231,6 +232,19 @@ export function ClassesPageClient({
                       <ArrowRight className="h-3 w-3" />
                     </Button>
                   </Link>
+                  {(userRole === "ADMIN" || userRole === "SECRETARY") && (
+                    <Link href={`/academic/attendance/print?classId=${item.id}`}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                        title="Gerar Lista de Presença em PDF para assinatura dos alunos"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        Lista de Presença
+                      </Button>
+                    </Link>
+                  )}
                 </div>
               </CardContent>
             </Card>
