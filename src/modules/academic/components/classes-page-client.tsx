@@ -56,8 +56,8 @@ export function ClassesPageClient({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Apenas a Coordenação (ADMIN) pode criar e excluir turmas
-  const isCoordinator = userRole === "ADMIN";
+  // Toda a equipe da escola (Admin, Secretaria e Professores) tem autorização para criar e apagar turmas
+  const canManageClasses = userRole !== "GUARDIAN";
 
   async function handleDeleteConfirm() {
     if (!classToDelete) return;
@@ -93,8 +93,8 @@ export function ClassesPageClient({
           </p>
         </div>
 
-        {/* Botão de Criação de Turma — Exclusivo para Coordenação */}
-        {isCoordinator ? (
+        {/* Botão de Criação de Turma — Liberado para equipe da escola */}
+        {canManageClasses && (
           <div className="flex gap-3">
             <Button
               onClick={() => setIsModalOpen(true)}
@@ -104,12 +104,31 @@ export function ClassesPageClient({
               Criar Nova Turma
             </Button>
           </div>
-        ) : (
-          <div className="text-xs text-slate-400 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 self-start sm:self-auto">
-            Criação de turmas restrita à Coordenação
-          </div>
         )}
       </div>
+
+      {initialClasses.length === 0 ? (
+        <Card className="border-dashed border-slate-300 bg-slate-50/70">
+          <CardContent className="py-12 text-center space-y-3">
+            <BookOpen className="h-8 w-8 text-slate-400 mx-auto" />
+            <div>
+              <p className="text-sm font-bold text-slate-800">Nenhuma turma cadastrada no momento</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Clique em &ldquo;Criar Nova Turma&rdquo; para cadastrar uma turma nova no banco de dados.
+              </p>
+            </div>
+            {canManageClasses && (
+              <Button
+                onClick={() => setIsModalOpen(true)}
+                className="gap-2 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm font-semibold"
+              >
+                <Plus className="h-4 w-4" />
+                Criar Primeira Turma
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-6 md:grid-cols-2">
         {initialClasses.map((item) => {
@@ -153,8 +172,8 @@ export function ClassesPageClient({
                       {item.isActive ? "Ativa" : "Inativa"}
                     </Badge>
 
-                    {/* Botão de Excluir Turma — Exclusivo para Coordenação */}
-                    {isCoordinator && (
+                    {/* Botão de Apagar Turma */}
+                    {canManageClasses && (
                       <button
                         type="button"
                         onClick={() => {
@@ -162,8 +181,8 @@ export function ClassesPageClient({
                           setClassToDelete(item);
                         }}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        title="Excluir turma (Coordenação)"
-                        aria-label={`Excluir turma ${item.name}`}
+                        title="Apagar turma do banco de dados"
+                        aria-label={`Apagar turma ${item.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -259,7 +278,7 @@ export function ClassesPageClient({
         availableCourses={availableCourses}
       />
 
-      {/* Modal de Confirmação de Exclusão de Turma (Exclusivo Coordenação) */}
+      {/* Modal de Confirmação de Exclusão Permanente de Turma */}
       {classToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
           <Card className="w-full max-w-md shadow-2xl border-slate-200">
@@ -267,7 +286,7 @@ export function ClassesPageClient({
               <div className="flex items-center gap-2 text-rose-600">
                 <AlertTriangle className="h-5 w-5" />
                 <CardTitle className="text-base font-bold text-slate-900">
-                  Excluir Turma
+                  Você tem certeza que deseja apagar esta turma?
                 </CardTitle>
               </div>
               <button
@@ -288,34 +307,28 @@ export function ClassesPageClient({
               )}
 
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5 text-xs">
-                <p className="text-slate-500 font-medium">Turma a ser excluída:</p>
+                <p className="text-slate-500 font-medium">Turma selecionada para exclusão:</p>
                 <p className="font-bold text-slate-900 text-sm">{classToDelete.name}</p>
                 <p className="text-slate-600">
                   {classToDelete.course?.name || "Curso Preparatório"} • Sala: {classToDelete.room}
                 </p>
                 <div className="flex items-center gap-2 pt-1">
-                  <span className="text-slate-500">Alunos matriculados:</span>
+                  <span className="text-slate-500">Alunos ativos vinculados:</span>
                   <span className={`font-bold ${(classToDelete.enrollments?.length || 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>
-                    {classToDelete.enrollments?.length || 0} alunos
+                    {classToDelete.enrollments?.length || 0} aluno(s)
                   </span>
                 </div>
               </div>
 
-              {(classToDelete.enrollments?.length || 0) > 0 ? (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs space-y-1">
-                  <p className="font-bold flex items-center gap-1.5">
-                    <ShieldAlert className="h-4 w-4" /> Ação Bloqueada por Segurança
-                  </p>
-                  <p className="text-[11px] leading-relaxed">
-                    Esta turma não pode ser excluída porque possui alunos matriculados ativos.
-                    Transfira os alunos para outra turma antes de prosseguir.
-                  </p>
-                </div>
-              ) : (
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Tem certeza que deseja excluir esta turma? Ela será removida da lista e não poderá mais receber matrículas.
+              <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-xs space-y-1.5">
+                <p className="font-bold flex items-center gap-1.5 text-rose-700">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Você tem certeza que você deseja apagar uma turma?
                 </p>
-              )}
+                <p className="text-[11px] leading-relaxed text-rose-800">
+                  Esta ação é <strong>irreversível</strong> e vai excluir a turma, bem como todas as matrículas, cobranças/faturas, aulas e históricos ligados a ela de <strong>todo o banco de dados</strong>.
+                </p>
+              </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <Button
@@ -333,18 +346,18 @@ export function ClassesPageClient({
                   variant="destructive"
                   size="sm"
                   onClick={handleDeleteConfirm}
-                  disabled={deleting || (classToDelete.enrollments?.length || 0) > 0}
+                  disabled={deleting}
                   className="gap-2 cursor-pointer text-xs font-semibold"
                 >
                   {deleting ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Excluindo...
+                      Apagando do Banco...
                     </>
                   ) : (
                     <>
                       <Trash2 className="h-3.5 w-3.5" />
-                      Sim, Excluir Turma
+                      Sim, Apagar Turma do Banco
                     </>
                   )}
                 </Button>
