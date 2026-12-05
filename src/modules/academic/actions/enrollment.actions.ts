@@ -363,6 +363,7 @@ export async function createEnrollmentAction(
             cpf: data.guardian.cpf,
             email: data.guardian.email,
             phone: data.guardian.phone,
+            address: data.guardian.address,
           },
           billingAccount
         );
@@ -426,6 +427,7 @@ export async function createEnrollmentAction(
             cpf: data.guardian.cpf,
             email: data.guardian.email,
             phone: data.guardian.phone,
+            address: data.guardian.address,
           },
           billingAccount
         );
@@ -683,6 +685,7 @@ export async function createEnrollmentAction(
                 cpf: data.guardian.cpf,
                 email: data.guardian.email,
                 phone: data.guardian.phone,
+                address: data.guardian.address,
               },
               billingAccount
             );

@@ -222,25 +222,54 @@ export class AsaasService {
       console.warn("[Asaas] Erro ao buscar cliente por CPF, tentando criar novo:", err);
     }
 
+    const cleanPostal = input.postalCode ? input.postalCode.replace(/\D/g, "") : "";
+    const validPostal =
+      cleanPostal.length === 8 &&
+      cleanPostal !== "00000000" &&
+      cleanPostal !== "59000000"
+        ? cleanPostal
+        : undefined;
+
+    const baseCustomerPayload = {
+      name: input.name,
+      cpfCnpj: cleanCpf,
+      email: input.email || undefined,
+      phone: input.phone || undefined,
+      mobilePhone: input.mobilePhone || input.phone || undefined,
+      address: input.address || undefined,
+      externalReference: input.externalReference || undefined,
+      notificationDisabled: false, // Envia e-mail/SMS automático de cobrança
+    };
+
     // Se não existir, cria novo cliente
-    return await this.request<AsaasCustomerResponse>(
-      "/customers",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          name: input.name,
-          cpfCnpj: cleanCpf,
-          email: input.email || undefined,
-          phone: input.phone || undefined,
-          mobilePhone: input.mobilePhone || input.phone || undefined,
-          address: input.address || undefined,
-          postalCode: input.postalCode ? input.postalCode.replace(/\D/g, "") : undefined,
-          externalReference: input.externalReference || undefined,
-          notificationDisabled: false, // Envia e-mail/SMS automático de cobrança
-        }),
-      },
-      account
-    );
+    try {
+      return await this.request<AsaasCustomerResponse>(
+        "/customers",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ...baseCustomerPayload,
+            postalCode: validPostal,
+          }),
+        },
+        account
+      );
+    } catch (err: any) {
+      const msg = String(err?.message || "").toLowerCase();
+      // Caso o CEP digitado no endereço seja inválido na base dos Correios, cria o cliente sem CEP (opcional para Boleto/PIX)
+      if (validPostal && (msg.includes("cep") || msg.includes("postalcode"))) {
+        console.warn("[Asaas] CEP rejeitado ao criar cliente, criando cliente sem postalCode:", validPostal);
+        return await this.request<AsaasCustomerResponse>(
+          "/customers",
+          {
+            method: "POST",
+            body: JSON.stringify(baseCustomerPayload),
+          },
+          account
+        );
+      }
+      throw err;
+    }
   }
 
   /**
@@ -273,7 +302,10 @@ export class AsaasService {
     if (input.creditCard) {
       payload.creditCard = input.creditCard;
     }
-    if (input.creditCardHolderInfo) {
+    if (
+      (payload.billingType === "CREDIT_CARD" || Boolean(input.creditCard)) &&
+      input.creditCardHolderInfo
+    ) {
       payload.creditCardHolderInfo = input.creditCardHolderInfo;
     }
 
@@ -308,7 +340,10 @@ export class AsaasService {
     if (input.creditCard) {
       payload.creditCard = input.creditCard;
     }
-    if (input.creditCardHolderInfo) {
+    if (
+      (payload.billingType === "CREDIT_CARD" || Boolean(input.creditCard)) &&
+      input.creditCardHolderInfo
+    ) {
       payload.creditCardHolderInfo = input.creditCardHolderInfo;
     }
 

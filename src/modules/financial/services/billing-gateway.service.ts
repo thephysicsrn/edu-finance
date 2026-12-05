@@ -27,6 +27,36 @@ export interface GeneratedChargeResult {
  */
 export class BillingGatewayService {
   /**
+   * Extrai e valida CEP de 8 dígitos (tanto do campo dedicado quanto do texto do endereço)
+   */
+  private static resolvePostalCode(postalCode?: string, address?: string): string | undefined {
+    const direct = (postalCode || "").replace(/\D/g, "");
+    if (direct.length === 8 && direct !== "00000000" && direct !== "59000000") {
+      return direct;
+    }
+
+    if (address) {
+      const explicitCepMatch = address.match(/CEP[:\s-]*(\d{5})[-\s.]?(\d{3})/i);
+      if (explicitCepMatch) {
+        const extracted = `${explicitCepMatch[1]}${explicitCepMatch[2]}`;
+        if (extracted !== "00000000" && extracted !== "59000000") {
+          return extracted;
+        }
+      }
+
+      const hyphenCepMatch = address.match(/\b(\d{5})-(\d{3})\b/);
+      if (hyphenCepMatch) {
+        const extracted = `${hyphenCepMatch[1]}${hyphenCepMatch[2]}`;
+        if (extracted !== "00000000" && extracted !== "59000000") {
+          return extracted;
+        }
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
    * Gera uma cobrança oficial (PIX + Boleto) para uma fatura (taxa de matrícula ou mensalidade)
    */
   static async createCharge(
@@ -78,6 +108,10 @@ export class BillingGatewayService {
     // 1. Caso haja chave de API configurada para o Asaas (Sandbox ou Produção)
     if (AsaasService.isConfigured(account)) {
       try {
+        const resolvedPostalCode = this.resolvePostalCode(customer.postalCode, customer.address);
+        const isCreditCardPayment =
+          invoice.billingType === "CREDIT_CARD" || Boolean(invoice.creditCard);
+
         // 1.1 Localiza ou cadastra o pagador no Asaas
         const asaasCustomer = await AsaasService.findOrCreateCustomer({
           name: customer.name,
@@ -85,9 +119,15 @@ export class BillingGatewayService {
           email: customer.email,
           mobilePhone: customer.phone,
           address: customer.address,
-          postalCode: customer.postalCode,
+          postalCode: resolvedPostalCode,
           externalReference: customer.cpf,
         }, account);
+
+        if (isCreditCardPayment && !invoice.creditCardHolderInfo && !resolvedPostalCode) {
+          throw new Error(
+            "Para pagamento no Cartão de Crédito, informe um CEP válido (ex: 59075-090) no Endereço Residencial do responsável."
+          );
+        }
 
         // 1.2 Emite a cobrança no Asaas (PIX + Boleto ou Cartão Parcelado)
         const payment = await AsaasService.createPayment({
@@ -99,14 +139,16 @@ export class BillingGatewayService {
           externalReference: invoice.id,
           installmentCount: invoice.installmentCount,
           creditCard: invoice.creditCard,
-          creditCardHolderInfo: invoice.creditCardHolderInfo || {
-            name: invoice.creditCard?.holderName || customer.name,
-            email: customer.email || "cobranca@escola.com.br",
-            cpfCnpj: cleanCpf,
-            postalCode: customer.postalCode || "59000000",
-            addressNumber: "S/N",
-            phone: customer.phone || "84999999999",
-          },
+          creditCardHolderInfo: isCreditCardPayment
+            ? invoice.creditCardHolderInfo || {
+                name: invoice.creditCard?.holderName || customer.name,
+                email: customer.email || "cobranca@escola.com.br",
+                cpfCnpj: cleanCpf,
+                postalCode: resolvedPostalCode!,
+                addressNumber: "S/N",
+                phone: customer.phone || "84999999999",
+              }
+            : undefined,
           fine: { value: 2.0 },
           interest: { value: 1.0 },
           discount: asaasDiscount,
@@ -248,6 +290,8 @@ export class BillingGatewayService {
 
     if (AsaasService.isConfigured(account)) {
       try {
+        const resolvedPostalCode = this.resolvePostalCode(customer.postalCode, customer.address);
+
         const asaasCustomer = await AsaasService.findOrCreateCustomer(
           {
             name: customer.name,
@@ -255,11 +299,17 @@ export class BillingGatewayService {
             email: customer.email,
             mobilePhone: customer.phone,
             address: customer.address,
-            postalCode: customer.postalCode,
+            postalCode: resolvedPostalCode,
             externalReference: customer.cpf,
           },
           account
         );
+
+        if (!subscription.creditCardHolderInfo && !resolvedPostalCode) {
+          throw new Error(
+            "Para assinatura recorrente no Cartão de Crédito, informe um CEP válido (ex: 59075-090) no Endereço Residencial do responsável."
+          );
+        }
 
         const todayStr = new Date().toISOString().split("T")[0];
         let sanitizedNextDueDate = subscription.nextDueDate;
@@ -282,7 +332,7 @@ export class BillingGatewayService {
               name: subscription.creditCard?.holderName || customer.name,
               email: customer.email || "cobranca@escola.com.br",
               cpfCnpj: cleanCpf,
-              postalCode: customer.postalCode || "59000000",
+              postalCode: resolvedPostalCode!,
               addressNumber: "S/N",
               phone: customer.phone || "84999999999",
             },
