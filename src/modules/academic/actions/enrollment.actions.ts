@@ -8,6 +8,7 @@ import {
   classes,
   enrollments,
   invoices,
+  payments,
 } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -391,8 +392,44 @@ export async function createEnrollmentAction(
         };
       }
 
-      // 3.6.1 Se o material for cobrado à vista no ato da matrícula separadamente:
-      if (materialPaymentMode === "SEPARATE_AT_ENROLLMENT" && materialFee > 0) {
+      // 3.6.1 Registro da Taxa de Material Didático:
+      // - Se "AT_SCHOOL_CASH": pago à vista diretamente no cursinho (registrado como pago no balcão, sem boleto Asaas)
+      // - Se "SEPARATE_AT_ENROLLMENT": gera cobrança avulsa no Asaas
+      if (materialPaymentMode === "AT_SCHOOL_CASH" && materialFee > 0) {
+        const todayStr = new Date().toISOString().split("T")[0];
+        const [paidMatInvoice] = await tx
+          .insert(invoices)
+          .values({
+            enrollmentId: newEnrollment.id,
+            studentId,
+            invoiceType: "MATERIAL",
+            installmentNumber: -1,
+            totalInstallments: 1,
+            amount: materialFee.toFixed(2),
+            discountAmount: "0.00",
+            finalAmount: materialFee.toFixed(2),
+            tuitionAmount: "0.00",
+            materialAmount: materialFee.toFixed(2),
+            dueDate: todayStr,
+            status: "PAID",
+            gateway: "SCHOOL_DESK",
+            notes: `Taxa de Material Didático - Pago à vista no cursinho (${classNamesDesc})`,
+          })
+          .returning();
+
+        await tx.insert(payments).values({
+          invoiceId: paidMatInvoice.id,
+          amountPaid: materialFee.toFixed(2),
+          penaltyAmount: "0.00",
+          interestAmount: "0.00",
+          discountGiven: "0.00",
+          totalReceived: materialFee.toFixed(2),
+          paidAt: new Date(),
+          paymentMethod: "CASH",
+          source: "SCHOOL_DESK",
+          receivedBy: session?.user?.id || null,
+        });
+      } else if (materialPaymentMode === "SEPARATE_AT_ENROLLMENT" && materialFee > 0) {
         const todayStr = new Date().toISOString().split("T")[0];
         const [matInvoice] = await tx
           .insert(invoices)
@@ -400,7 +437,7 @@ export async function createEnrollmentAction(
             enrollmentId: newEnrollment.id,
             studentId,
             invoiceType: "MATERIAL",
-            installmentNumber: 1,
+            installmentNumber: -1,
             totalInstallments: 1,
             amount: materialFee.toFixed(2),
             discountAmount: "0.00",
@@ -466,11 +503,19 @@ export async function createEnrollmentAction(
       const effectiveDiscountPercent =
         totalBaseMonthlyPrice > 0 ? Number(((discountAmount / totalBaseMonthlyPrice) * 100).toFixed(2)) : 0;
 
-      // Cálculo da cota mensal de material didático (se parcelado junto com as mensalidades)
-      let monthlyMaterialRate = 0;
-      if (materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0) {
-        monthlyMaterialRate = Number((materialFee / totalInstallments).toFixed(2));
-      }
+      // Helper para cota mensal de material didático diluído em N parcelas
+      const getMaterialRateForIndex = (idx: number): number => {
+        if (materialPaymentMode !== "INSTALLMENT_WITH_TUITION" || materialFee <= 0) {
+          return 0;
+        }
+        const splitCount = Math.max(1, materialInstallments);
+        if (idx >= splitCount) return 0;
+        const baseShare = Number((materialFee / splitCount).toFixed(2));
+        if (idx === splitCount - 1) {
+          return Number((materialFee - baseShare * (splitCount - 1)).toFixed(2));
+        }
+        return baseShare;
+      };
 
       // Busca se o aluno já tem faturas pendentes de outra turma para unificação de boletos
       const existingPendingInvoices = await tx.query.invoices.findMany({
@@ -490,13 +535,18 @@ export async function createEnrollmentAction(
       // Todo mês é debitado automaticamente o valor da mensalidade no cartão cadastrado
       // =========================================================================
       if (data.billingMethod === "CREDIT_CARD_RECURRENT" && data.creditCard) {
-        const monthlyTotal = Number((finalMonthlyTuition + monthlyMaterialRate).toFixed(2));
+        const recurrentCount = Math.max(1, data.recurrentInstallments || totalInstallments);
+        const recurrentMaterialPerMonth =
+          materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0
+            ? Number((materialFee / recurrentCount).toFixed(2))
+            : 0;
+        const monthlyTotal = Number((finalMonthlyTuition + recurrentMaterialPerMonth).toFixed(2));
         const subResult = await BillingGatewayService.createSubscriptionCharge(
           {
-            description: `Mensalidade Recorrente - ${classNamesDesc} (${data.student.fullName})`,
+            description: `Mensalidade Recorrente (${recurrentCount}x) - ${classNamesDesc} (${data.student.fullName})`,
             monthlyAmount: monthlyTotal,
             nextDueDate: data.firstInstallmentDate,
-            maxPayments: totalInstallments,
+            maxPayments: recurrentCount,
             externalReference: newEnrollment.id,
             creditCard: data.creditCard,
           },
@@ -506,13 +556,14 @@ export async function createEnrollmentAction(
             email: data.guardian.email,
             phone: data.guardian.phone,
             address: data.guardian.address,
+            postalCode: data.creditCard.postalCode,
           },
           billingAccount
         );
 
         const cardLast4 = subResult.cardLast4 || data.creditCard.number.slice(-4);
 
-        for (let i = 0; i < totalInstallments; i++) {
+        for (let i = 0; i < recurrentCount; i++) {
           const targetDate = new Date(startYear, startMonth - 1 + i, 1);
           const year = targetDate.getFullYear();
           const month = targetDate.getMonth() + 1;
@@ -531,12 +582,12 @@ export async function createEnrollmentAction(
             studentId,
             invoiceType: "TUITION" as const,
             installmentNumber: i + 1,
-            totalInstallments,
-            amount: (totalBaseMonthlyPrice + monthlyMaterialRate).toFixed(2),
+            totalInstallments: recurrentCount,
+            amount: (totalBaseMonthlyPrice + recurrentMaterialPerMonth).toFixed(2),
             discountAmount: discountAmount.toFixed(2),
             finalAmount: monthlyTotal.toFixed(2),
             tuitionAmount: finalMonthlyTuition.toFixed(2),
-            materialAmount: monthlyMaterialRate.toFixed(2),
+            materialAmount: recurrentMaterialPerMonth.toFixed(2),
             isUnified: false,
             unifiedDetails: null,
             dueDate: dueDateString,
@@ -547,7 +598,7 @@ export async function createEnrollmentAction(
             pixCopiaECola: "",
             pixQrCodeUrl: "",
             barcode: "",
-            notes: `Débito Automático Recorrente no Cartão (Final ${cardLast4}) [${courseNamesDesc}] [Assinatura Asaas: ${subResult.subscriptionId}]`,
+            notes: `Débito Automático Recorrente (${i + 1}/${recurrentCount}) no Cartão (Final ${cardLast4}) [${courseNamesDesc}] [Assinatura Asaas: ${subResult.subscriptionId}]`,
             lastSyncedAt: new Date(),
           });
         }
@@ -557,8 +608,10 @@ export async function createEnrollmentAction(
         // O pai escolhe em quantas parcelas deseja dividir o curso completo
         // =========================================================================
         const chosenInstallments = data.creditCardInstallments || totalInstallments;
+        const dilutedTotalMaterial =
+          materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0 ? materialFee : 0;
         const totalContract = Number(
-          ((finalMonthlyTuition + monthlyMaterialRate) * totalInstallments).toFixed(2)
+          (finalMonthlyTuition * totalInstallments + dilutedTotalMaterial).toFixed(2)
         );
         const installmentValue = Number((totalContract / chosenInstallments).toFixed(2));
 
@@ -581,6 +634,7 @@ export async function createEnrollmentAction(
               email: data.guardian.email,
               phone: data.guardian.phone,
               address: data.guardian.address,
+              postalCode: data.creditCard.postalCode,
             },
             billingAccount
           );
@@ -654,6 +708,8 @@ export async function createEnrollmentAction(
           const existingInvoiceForMonth = existingPendingInvoices.find(
             (inv) => inv.dueDate.startsWith(`${year}-${monthFormatted}`)
           );
+
+          const monthlyMaterialRate = getMaterialRateForIndex(i);
 
           // Se unificação estiver habilitada e existir fatura anterior no mesmo mês:
           if (data.unifyWithExistingInvoices && existingInvoiceForMonth) {

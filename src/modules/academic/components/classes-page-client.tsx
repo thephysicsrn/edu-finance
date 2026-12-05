@@ -20,18 +20,24 @@ import {
   X,
   ShieldAlert,
   Printer,
+  Pencil,
 } from "lucide-react";
 import { CreateClassModal, CourseOption } from "./create-class-modal";
+import { EditClassModal, EditableClassItem } from "./edit-class-modal";
 import { deleteClassAction } from "../actions/class.actions";
 
 export interface ClassViewItem {
   id: string;
+  courseId?: string;
   name: string;
   shift: string;
   room: string;
   capacity: number;
+  startDate?: string;
+  endDate?: string;
   isActive: boolean;
   course?: {
+    id?: string;
     name: string;
     durationMonths: number;
     basePrice: string | number;
@@ -52,6 +58,7 @@ export function ClassesPageClient({
 }: ClassesPageClientProps) {
   const router = useRouter();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [classToEdit, setClassToEdit] = useState<EditableClassItem | null>(null);
   const [classToDelete, setClassToDelete] = useState<ClassViewItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -167,10 +174,23 @@ export function ClassesPageClient({
                     </CardDescription>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Badge variant={item.isActive ? "success" : "secondary"}>
                       {item.isActive ? "Ativa" : "Inativa"}
                     </Badge>
+
+                    {/* Botão de Editar Curso e Turma */}
+                    {canManageClasses && (
+                      <button
+                        type="button"
+                        onClick={() => setClassToEdit(item)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                        title="Editar curso e turma"
+                        aria-label={`Editar curso e turma ${item.name}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    )}
 
                     {/* Botão de Apagar Turma */}
                     {canManageClasses && (
@@ -276,6 +296,12 @@ export function ClassesPageClient({
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         availableCourses={availableCourses}
+      />
+
+      {/* Modal de Edição de Curso e Turma */}
+      <EditClassModal
+        classItem={classToEdit}
+        onClose={() => setClassToEdit(null)}
       />
 
       {/* Modal de Confirmação de Exclusão Permanente de Turma */}

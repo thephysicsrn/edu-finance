@@ -107,17 +107,27 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     "BOLETO_PIX" | "CREDIT_CARD_INSTALLMENTS" | "CREDIT_CARD_RECURRENT"
   >("BOLETO_PIX");
   const [creditCardInstallments, setCreditCardInstallments] = useState<number>(1);
+  const [recurrentInstallments, setRecurrentInstallments] = useState<number>(
+    availableClasses[0]?.course?.durationMonths || 10
+  );
   const [creditCard, setCreditCard] = useState({
     holderName: "",
     number: "",
     expiryMonth: "12",
     expiryYear: "2028",
     ccv: "",
+    postalCode: "",
   });
 
   const [enrollmentFee, setEnrollmentFee] = useState<number>(0);
   const [materialFee, setMaterialFee] = useState<number>(0);
-  const materialPaymentMode = "INSTALLMENT_WITH_TUITION" as const;
+  const [isMaterialDiluted, setIsMaterialDiluted] = useState<boolean>(false);
+  const [materialInstallments, setMaterialInstallments] = useState<number>(
+    availableClasses[0]?.course?.durationMonths || 10
+  );
+  const materialPaymentMode = isMaterialDiluted
+    ? ("INSTALLMENT_WITH_TUITION" as const)
+    : ("AT_SCHOOL_CASH" as const);
   const [unifyWithExistingInvoices, setUnifyWithExistingInvoices] = useState<boolean>(true);
   // Estados para Desconto de Pontualidade (Até a Data de Vencimento)
   const [discountMode, setDiscountMode] = useState<"UNTIL_DUE_VALUE" | "DISCOUNT_AMOUNT" | "PERCENTAGE">("UNTIL_DUE_VALUE");
@@ -304,11 +314,20 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
 
   const totalTuitionContract = Number((finalPrice * durationMonths).toFixed(2));
 
-  // Cota mensal de material integrada junto com as mensalidades
+  // Cota mensal de material integrada junto com as mensalidades (somente se diluído)
+  const activeMaterialDivisor =
+    billingMethod === "CREDIT_CARD_RECURRENT"
+      ? Math.max(1, recurrentInstallments)
+      : Math.max(1, materialInstallments);
   const monthlyMaterial =
-    materialFee > 0 ? Number((materialFee / durationMonths).toFixed(2)) : 0;
+    isMaterialDiluted && materialFee > 0
+      ? Number((materialFee / activeMaterialDivisor).toFixed(2))
+      : 0;
   const finalCombinedMonthlyInvoice = Number((finalPrice + monthlyMaterial).toFixed(2));
-  const grandTotal = Number((totalTuitionContract + materialFee).toFixed(2));
+  const totalContractMonths =
+    billingMethod === "CREDIT_CARD_RECURRENT" ? Math.max(1, recurrentInstallments) : durationMonths;
+  const totalTuitionForPlan = Number((finalPrice * totalContractMonths).toFixed(2));
+  const grandTotal = Number((totalTuitionForPlan + materialFee).toFixed(2));
 
   function detectCardBrand(num: string) {
     const clean = num.replace(/\D/g, "");
@@ -356,6 +375,8 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         billingMethod,
         creditCardInstallments:
           billingMethod === "CREDIT_CARD_INSTALLMENTS" ? creditCardInstallments : undefined,
+        recurrentInstallments:
+          billingMethod === "CREDIT_CARD_RECURRENT" ? recurrentInstallments : undefined,
         creditCard:
           isCardRequired || hasCardProvided
             ? {
@@ -364,12 +385,17 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 expiryMonth: creditCard.expiryMonth,
                 expiryYear: creditCard.expiryYear,
                 ccv: creditCard.ccv,
+                postalCode: creditCard.postalCode || undefined,
               }
             : undefined,
         monthlyTuitionFee: basePrice,
         enrollmentFee: 0,
         materialFee,
-        materialInstallments: durationMonths,
+        materialInstallments: isMaterialDiluted
+          ? billingMethod === "CREDIT_CARD_RECURRENT"
+            ? recurrentInstallments
+            : materialInstallments
+          : 1,
         materialPaymentMode,
         unifyWithExistingInvoices,
         discountAmount,
@@ -445,7 +471,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               billingMethod === "CREDIT_CARD_INSTALLMENTS"
                 ? `Cartão de Crédito (${creditCardInstallments}x)`
                 : billingMethod === "CREDIT_CARD_RECURRENT"
-                ? "Cartão Recorrente (Débito Mensal)"
+                ? `Cartão Recorrente (${recurrentInstallments}x Débito Mensal)`
                 : "Carnê Mensal (Boleto & PIX)",
           },
         };
@@ -484,7 +510,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               billingMethod === "CREDIT_CARD_INSTALLMENTS"
                 ? `Cartão de Crédito (${creditCardInstallments}x)`
                 : billingMethod === "CREDIT_CARD_RECURRENT"
-                ? "Cartão Recorrente (Débito Mensal)"
+                ? `Cartão Recorrente (${recurrentInstallments}x Débito Mensal)`
                 : "Carnê Mensal (Boleto & PIX)",
           },
         };
@@ -1157,19 +1183,60 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
 
               <div>
-                <Label htmlFor="materialFee" className="flex items-center justify-between">
+                <Label htmlFor="materialFee" className="flex items-center justify-between gap-2">
                   <span>Taxa de Material (R$)</span>
+                  <label
+                    htmlFor="isMaterialDiluted"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 cursor-pointer select-none"
+                  >
+                    <input
+                      type="checkbox"
+                      id="isMaterialDiluted"
+                      checked={isMaterialDiluted}
+                      onChange={(e) => setIsMaterialDiluted(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                    Diluído na mensalidade
+                  </label>
                 </Label>
-                <Input
-                  id="materialFee"
-                  type="number"
-                  min={0}
-                  step="10"
-                  className="h-9"
-                  value={materialFee}
-                  onChange={(e) => setMaterialFee(Number(e.target.value))}
-                />
-                <span className="text-[11px] text-amber-700 font-medium">Apostilas & Livros (diluído na mensalidade)</span>
+                <div className="flex gap-2 mt-1">
+                  <Input
+                    id="materialFee"
+                    type="number"
+                    min={0}
+                    step="10"
+                    className="h-9 flex-1"
+                    value={materialFee}
+                    onChange={(e) => setMaterialFee(Number(e.target.value))}
+                  />
+                  {isMaterialDiluted && billingMethod !== "CREDIT_CARD_RECURRENT" && (
+                    <select
+                      aria-label="Dividir taxa de material em quantas vezes na mensalidade"
+                      value={materialInstallments}
+                      onChange={(e) => setMaterialInstallments(Number(e.target.value))}
+                      className="h-9 rounded-md border border-indigo-200 bg-indigo-50/50 px-2.5 text-xs font-semibold text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    >
+                      {Array.from({ length: Math.max(12, durationMonths) }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n}x {materialFee > 0 ? `(${formatCurrency(materialFee / n)}/mês)` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <span className="text-[11px] font-medium block mt-1">
+                  {isMaterialDiluted ? (
+                    <span className="text-indigo-700">
+                      {billingMethod === "CREDIT_CARD_RECURRENT"
+                        ? `Diluído em ${recurrentInstallments}x no cartão recorrente (${formatCurrency(monthlyMaterial)}/mês)`
+                        : `Diluído em ${materialInstallments}x na mensalidade (${formatCurrency(monthlyMaterial)}/mês)`}
+                    </span>
+                  ) : (
+                    <span className="text-amber-700">
+                      Pagamento à vista no cursinho (não soma na mensalidade)
+                    </span>
+                  )}
+                </span>
               </div>
             </div>
 
@@ -1509,9 +1576,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                         </span>
                         <span className="text-[11px] text-slate-500">
                           {billingMethod === "CREDIT_CARD_RECURRENT"
-                            ? `Todo dia ${dueDay} de cada mês será debitado ${formatCurrency(
+                            ? `Serão debitadas ${recurrentInstallments} parcela(s) de ${formatCurrency(
                                 finalCombinedMonthlyInvoice
-                              )} automaticamente no cartão.`
+                              )} todo dia ${dueDay} de cada mês.`
                             : `Será processada a cobrança de ${creditCardInstallments}x de ${formatCurrency(
                                 grandTotal / creditCardInstallments
                               )}.`}
@@ -1520,10 +1587,36 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                     </div>
                     {billingMethod === "CREDIT_CARD_RECURRENT" && (
                       <Badge className="bg-emerald-600 text-white font-bold text-[10px]">
-                        ✓ Débito Automático Asaas
+                        ✓ {recurrentInstallments}x Débito Automático Asaas
                       </Badge>
                     )}
                   </div>
+
+                  {billingMethod === "CREDIT_CARD_RECURRENT" && (
+                    <div className="p-3.5 rounded-xl bg-white border border-emerald-200 grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                      <div>
+                        <Label htmlFor="recurrentInstallmentsSelect" className="text-xs font-bold text-emerald-950">
+                          Quantas parcelas serão debitadas neste cartão? *
+                        </Label>
+                        <select
+                          id="recurrentInstallmentsSelect"
+                          value={recurrentInstallments}
+                          onChange={(e) => setRecurrentInstallments(Number(e.target.value))}
+                          className="mt-1 w-full h-9 rounded-md border border-emerald-300 bg-white px-3 text-xs font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                        >
+                          {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
+                            <option key={n} value={n}>
+                              {n} {n === 1 ? "parcela mensal" : "parcelas mensais"} de{" "}
+                              {formatCurrency(finalCombinedMonthlyInvoice)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        A cobrança mensal é lançada automaticamente na fatura do cartão sem comprometer o limite total de uma só vez, encerrando após as <strong>{recurrentInstallments} parcela(s)</strong>.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <div className="md:col-span-2">
@@ -1629,8 +1722,22 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                       <span className="text-[10px] text-slate-400">3 ou 4 dígitos no verso</span>
                     </div>
 
-                    <div className="flex items-center text-[11px] text-slate-500 bg-white/70 p-2 rounded border border-slate-200">
-                      <span>🔒 Tokenização segura PCI-DSS via Asaas.</span>
+                    <div>
+                      <Label htmlFor="cardPostalCode">CEP do Titular (se não estiver no endereço)</Label>
+                      <Input
+                        id="cardPostalCode"
+                        placeholder="59075-090"
+                        maxLength={9}
+                        className="font-mono text-xs bg-white"
+                        value={creditCard.postalCode}
+                        onChange={(e) =>
+                          setCreditCard({
+                            ...creditCard,
+                            postalCode: e.target.value,
+                          })
+                        }
+                      />
+                      <span className="text-[10px] text-slate-400">Obrigatório para antifraude do cartão</span>
                     </div>
                   </div>
                 </div>
@@ -1686,9 +1793,11 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   {formatCurrency(materialFee)}
                 </p>
                 <span className="text-[10px] text-slate-500">
-                  {materialFee > 0
-                    ? `+${formatCurrency(monthlyMaterial)}/mês`
-                    : "Sem taxa"}
+                  {materialFee <= 0
+                    ? "Sem taxa"
+                    : isMaterialDiluted
+                    ? `Diluído ${activeMaterialDivisor}x (+${formatCurrency(monthlyMaterial)}/mês)`
+                    : "À vista no cursinho"}
                 </span>
               </div>
 
@@ -1726,6 +1835,8 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 <span className="text-[10px] text-slate-500">
                   {billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? `${creditCardInstallments} parcelas no cartão`
+                    : billingMethod === "CREDIT_CARD_RECURRENT"
+                    ? `${recurrentInstallments} parcelas recorrentes`
                     : `${durationMonths} meses totais`}
                 </span>
               </div>

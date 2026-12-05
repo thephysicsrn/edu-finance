@@ -52,6 +52,7 @@ export const createEnrollmentSchema = z
       .enum(["BOLETO_PIX", "CREDIT_CARD_INSTALLMENTS", "CREDIT_CARD_RECURRENT"])
       .default("BOLETO_PIX"),
     creditCardInstallments: z.coerce.number().int().min(1).max(12).default(1).optional(),
+    recurrentInstallments: z.coerce.number().int().min(1).max(24).optional(),
     creditCard: z
       .object({
         holderName: z.string().min(3, "Nome do titular do cartão é obrigatório"),
@@ -62,6 +63,7 @@ export const createEnrollmentSchema = z
         expiryMonth: z.string().min(1).max(2),
         expiryYear: z.string().min(2).max(4),
         ccv: z.string().min(3).max(4, "CVV deve ter 3 ou 4 dígitos"),
+        postalCode: z.string().optional(),
       })
       .optional(),
 
@@ -69,12 +71,13 @@ export const createEnrollmentSchema = z
     monthlyTuitionFee: z.coerce.number().min(0, "Mensalidade do cursinho não pode ser negativa").optional(),
     enrollmentFee: z.coerce.number().min(0, "Taxa de matrícula não pode ser negativa").default(0),
     materialFee: z.coerce.number().min(0, "Taxa de material não pode ser negativa").default(0),
-    materialInstallments: z.coerce.number().int().min(1, "Parcelamento mínimo é 1x").max(12, "Parcelamento máximo é 12x").default(1),
+    materialInstallments: z.coerce.number().int().min(1, "Parcelamento mínimo é 1x").max(24, "Parcelamento máximo é 24x").default(1),
     materialPaymentMode: z.enum([
-      "INSTALLMENT_WITH_TUITION", // Parcelado junto com a mensalidade do curso (discriminado)
-      "SEPARATE_AT_ENROLLMENT",   // À vista no ato da matrícula
+      "AT_SCHOOL_CASH",           // À vista pago diretamente no cursinho
+      "INSTALLMENT_WITH_TUITION", // Diluído na mensalidade do curso (dividido em N vezes)
+      "SEPARATE_AT_ENROLLMENT",   // À vista no ato da matrícula (boleto separado)
       "INSTALLMENT_SEPARATE",     // Parcelado em parcelas exclusivas de material
-    ]).default("INSTALLMENT_WITH_TUITION"),
+    ]).default("AT_SCHOOL_CASH"),
     unifyWithExistingInvoices: z.boolean().default(true).optional(),
     discountAmount: z.coerce.number().min(0, "Desconto não pode ser negativo").default(0).optional(),
     discountPercentage: z.coerce.number().min(0, "Desconto não pode ser negativo").max(100, "Desconto máximo é 100%").default(0),

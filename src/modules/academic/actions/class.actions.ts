@@ -262,3 +262,83 @@ export async function deleteClassAction(classId: string) {
     };
   }
 }
+
+const updateClassAndCourseSchema = z.object({
+  classId: z.string().uuid("Identificador da turma inválido."),
+  courseId: z.string().uuid("Identificador do curso inválido."),
+  courseName: z.string().min(3, "O nome do curso deve ter no mínimo 3 caracteres."),
+  courseBasePrice: z.coerce.number().min(0, "Mensalidade não pode ser negativa."),
+  courseDurationMonths: z.coerce.number().int().min(1, "Duração mínima é 1 mês."),
+  className: z.string().min(3, "O nome da turma deve ter no mínimo 3 caracteres."),
+  shift: z.enum(["MORNING", "AFTERNOON", "NIGHT", "FULL_TIME"]),
+  room: z.string().min(1, "A sala/ambiente é obrigatória."),
+  capacity: z.coerce.number().int().min(1, "A capacidade deve ser de no mínimo 1 aluno."),
+  startDate: z.string().min(10, "Data de início inválida."),
+  endDate: z.string().min(10, "Data de término inválida."),
+  isActive: z.boolean().default(true),
+});
+
+export type UpdateClassAndCourseInput = z.infer<typeof updateClassAndCourseSchema>;
+
+/**
+ * Edição de Curso e Turma após criados
+ * Liberado para toda a equipe da escola (Admin, Secretaria e Professores)
+ */
+export async function updateClassAndCourseAction(input: UpdateClassAndCourseInput) {
+  try {
+    const session = await auth();
+
+    if (!session?.user || !canManageClasses(session.user.role)) {
+      return {
+        success: false,
+        error: "Acesso não autorizado para editar cursos e turmas.",
+      };
+    }
+
+    const validated = updateClassAndCourseSchema.parse(input);
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(courses)
+        .set({
+          name: validated.courseName.trim(),
+          basePrice: Number(validated.courseBasePrice).toFixed(2),
+          durationMonths: validated.courseDurationMonths,
+          updatedAt: new Date(),
+        })
+        .where(eq(courses.id, validated.courseId));
+
+      await tx
+        .update(classes)
+        .set({
+          name: validated.className.trim(),
+          shift: validated.shift,
+          room: validated.room.trim(),
+          capacity: validated.capacity,
+          startDate: validated.startDate,
+          endDate: validated.endDate,
+          isActive: validated.isActive,
+          updatedAt: new Date(),
+        })
+        .where(eq(classes.id, validated.classId));
+    });
+
+    revalidatePath("/academic/classes");
+    revalidatePath("/academic/enrollments/new");
+    revalidatePath("/academic/students");
+    revalidatePath("/academic/attendance");
+    revalidatePath("/academic/attendance/print");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      message: `Curso e turma "${validated.className.trim()}" atualizados com sucesso!`,
+    };
+  } catch (error: any) {
+    console.error("[updateClassAndCourseAction error]:", error);
+    return {
+      success: false,
+      error: error?.message || "Erro ao atualizar curso e turma.",
+    };
+  }
+}
