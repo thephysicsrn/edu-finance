@@ -61,6 +61,7 @@ export interface StudentItem {
   enrollments?: Array<{
     id: string;
     enrollmentNumber?: string;
+    enrollmentDate?: string | Date | null;
     status: string;
     classId?: string;
     cancelledAt?: string | null;
@@ -305,6 +306,11 @@ export function StudentsTable({
                           ? "Trancada"
                           : "Pendente"}
                       </Badge>
+                      {primaryEnrollment?.enrollmentDate && (
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          Em: {formatDate(primaryEnrollment.enrollmentDate)}
+                        </p>
+                      )}
                     </TableCell>
 
                     {/* Ações: Editar, Transferência, Folha do Pai, Comprovante e Cancelar */}

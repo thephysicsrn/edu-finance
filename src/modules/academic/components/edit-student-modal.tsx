@@ -33,6 +33,12 @@ export interface StudentEditData {
     relationship?: string;
     address?: string | null;
   } | null;
+  enrollments?: Array<{
+    id: string;
+    enrollmentNumber?: string;
+    enrollmentDate?: string | Date | null;
+    status: string;
+  }>;
 }
 
 interface EditStudentModalProps {
@@ -60,6 +66,10 @@ export function EditStudentModal({
   const [phone, setPhone] = useState(student.phone || "");
   const [address, setAddress] = useState(student.address || "");
   const [notes, setNotes] = useState(student.notes || "");
+  const initialEnrollmentDate = student.enrollments?.[0]?.enrollmentDate
+    ? new Date(student.enrollments[0].enrollmentDate).toISOString().slice(0, 10)
+    : "";
+  const [enrollmentDate, setEnrollmentDate] = useState(initialEnrollmentDate);
 
   // Form states - Responsável
   const [guardianId] = useState(student.guardian?.id || "");
@@ -100,6 +110,7 @@ export function EditStudentModal({
               address: guardianAddress || null,
             }
           : null,
+        enrollmentDate: enrollmentDate || null,
       });
 
       if (res.success) {
@@ -240,17 +251,37 @@ export function EditStudentModal({
                 />
               </div>
 
-              <div>
-                <Label htmlFor="stNotes" className="text-xs font-semibold">
-                  Observações Médicas / Pedagógicas
-                </Label>
-                <Input
-                  id="stNotes"
-                  placeholder="Ex: Alergias, bolsista do grêmio, restrições..."
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="mt-1 h-9 text-xs"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="stNotes" className="text-xs font-semibold">
+                    Observações Médicas / Pedagógicas
+                  </Label>
+                  <Input
+                    id="stNotes"
+                    placeholder="Ex: Alergias, bolsista do grêmio, restrições..."
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="mt-1 h-9 text-xs"
+                  />
+                </div>
+
+                {student.enrollments && student.enrollments.length > 0 && (
+                  <div>
+                    <Label htmlFor="stEnrollmentDate" className="text-xs font-semibold">
+                      Data Oficial da Matrícula
+                    </Label>
+                    <Input
+                      id="stEnrollmentDate"
+                      type="date"
+                      value={enrollmentDate}
+                      onChange={(e) => setEnrollmentDate(e.target.value)}
+                      className="mt-1 h-9 text-xs"
+                    />
+                    <span className="text-[10px] text-slate-400">
+                      Sai no Comprovante, Carnê e Folha do Pai
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

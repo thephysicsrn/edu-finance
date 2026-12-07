@@ -138,6 +138,19 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const [discountAmountVal, setDiscountAmountVal] = useState<number>(0);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [dueDay, setDueDay] = useState<number>(10);
+  const [enrollmentDate, setEnrollmentDate] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate()
+    ).padStart(2, "0")}`;
+  });
+  const [materialPaidAt, setMaterialPaidAt] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate()
+    ).padStart(2, "0")}`;
+  });
+  const [materialPaidAtCustom, setMaterialPaidAtCustom] = useState<boolean>(false);
   const [firstDate, setFirstDate] = useState<string>(() => {
     const now = new Date();
     // Se hoje já passou do dia 10, sugere por padrão o próximo ciclo de vencimento
@@ -522,6 +535,8 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         discountPercentage: effectiveDiscountPercent,
         discountReason: discountAmount > 0 ? "Desconto de Pontualidade (Até o Vencimento)" : undefined,
         dueDay,
+        enrollmentDate,
+        materialPaidAt: !isMaterialDiluted && materialFee > 0 ? materialPaidAt : undefined,
         firstInstallmentDate:
           customScheduleEnabled && customInstallments[0]?.dueDate
             ? customInstallments[0].dueDate
@@ -551,7 +566,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         // Monta os dados do Comprovante de Matrícula para impressão
         const receipt: EnrollmentReceiptData = {
           enrollmentNumber: response.enrollmentNumber,
-          enrollmentDate: new Date(),
+          enrollmentDate: (response as any).enrollmentDate || `${enrollmentDate}T12:00:00`,
           status: "ACTIVE",
           student: {
             fullName: student.fullName,
@@ -605,7 +620,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         // Monta os dados da Folha de Acesso do Responsável para impressão
         const accessSheetData: GuardianAccessSheetData = {
           enrollmentNumber: response.enrollmentNumber,
-          issuedAt: new Date(),
+          issuedAt: (response as any).enrollmentDate || `${enrollmentDate}T12:00:00`,
           student: {
             fullName: student.fullName,
             cpf: student.cpf,
@@ -1275,13 +1290,34 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </div>
             </div>
 
-            {/* Linha 2: Vencimento, Início e Material */}
-            <div className="grid gap-4 md:grid-cols-3 pt-3 border-t border-slate-100">
+            {/* Linha 2: Data da Matrícula, Vencimento, Início e Material */}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 pt-3 border-t border-slate-100">
+              <div>
+                <Label htmlFor="enrollmentDateInput">Data da Matrícula *</Label>
+                <Input
+                  id="enrollmentDateInput"
+                  type="date"
+                  className="w-full h-9 mt-1"
+                  required
+                  value={enrollmentDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEnrollmentDate(val);
+                    if (!materialPaidAtCustom) {
+                      setMaterialPaidAt(val);
+                    }
+                  }}
+                />
+                <span className="text-[11px] text-slate-400">
+                  Pode ser retroativa (sai no comprovante e carnê)
+                </span>
+              </div>
+
               <div>
                 <Label htmlFor="dueDay">Dia de Vencimento Mensal *</Label>
                 <select
                   id="dueDay"
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
+                  className="w-full h-9 mt-1 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
                   value={dueDay}
                   onChange={(e) => {
                     const nextDay = Number(e.target.value);
@@ -1305,7 +1341,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 <Input
                   id="firstDate"
                   type="date"
-                  className="w-full h-9"
+                  className="w-full h-9 mt-1"
                   required
                   value={firstDate}
                   onChange={(e) => setFirstDate(e.target.value)}
@@ -1368,6 +1404,24 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                     </span>
                   )}
                 </span>
+
+                {!isMaterialDiluted && materialFee > 0 && (
+                  <div className="mt-2 pt-2 border-t border-amber-200/70">
+                    <Label htmlFor="materialPaidAtInput" className="text-[11px] font-semibold text-amber-900">
+                      Data do Recebimento no Cursinho:
+                    </Label>
+                    <Input
+                      id="materialPaidAtInput"
+                      type="date"
+                      value={materialPaidAt}
+                      onChange={(e) => {
+                        setMaterialPaidAt(e.target.value);
+                        setMaterialPaidAtCustom(true);
+                      }}
+                      className="h-8 text-xs mt-1 bg-amber-50/40 border-amber-200"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

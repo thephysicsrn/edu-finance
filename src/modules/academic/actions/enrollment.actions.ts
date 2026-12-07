@@ -32,6 +32,7 @@ export type ActionResponse =
         className: string;
       }[];
       message: string;
+      enrollmentDate?: string;
       emailDispatched?: boolean;
       guardianAccess?: {
         guardianName: string;
@@ -279,6 +280,10 @@ export async function createEnrollmentAction(
       const materialPaymentMode = data.materialPaymentMode || "INSTALLMENT_WITH_TUITION";
       const billingAccount = (data.billingGatewayAccount || "CALL") as "CALL" | "PARTNER";
       const billingAccountLabel = billingAccount === "PARTNER" ? "Curso Parceiro" : "Call Cursos Isolados";
+      const officialEnrollmentDate = data.enrollmentDate
+        ? new Date(`${data.enrollmentDate}T12:00:00-03:00`)
+        : new Date();
+      const enrollmentDateStr = data.enrollmentDate || new Date().toISOString().split("T")[0];
 
       const createdEnrollmentRecords = [];
       for (let idx = 0; idx < resolvedClasses.length; idx++) {
@@ -301,7 +306,8 @@ export async function createEnrollmentAction(
             materialInstallments,
             discountPercentage: data.discountPercentage.toFixed(2),
             discountReason: data.discountReason,
-            confirmedAt: hasEnrollmentFee ? null : new Date(),
+            enrollmentDate: officialEnrollmentDate,
+            confirmedAt: hasEnrollmentFee ? null : officialEnrollmentDate,
           })
           .returning({ id: enrollments.id });
 
@@ -403,7 +409,10 @@ export async function createEnrollmentAction(
       // - Se "AT_SCHOOL_CASH": pago à vista diretamente no cursinho (registrado como pago no balcão, sem boleto Asaas)
       // - Se "SEPARATE_AT_ENROLLMENT": gera cobrança avulsa no Asaas
       if (materialPaymentMode === "AT_SCHOOL_CASH" && materialFee > 0) {
-        const todayStr = new Date().toISOString().split("T")[0];
+        const receivedDateStr = data.materialPaidAt || enrollmentDateStr;
+        const receivedPaidAt = data.materialPaidAt
+          ? new Date(`${data.materialPaidAt}T12:00:00-03:00`)
+          : officialEnrollmentDate;
         const [paidMatInvoice] = await tx
           .insert(invoices)
           .values({
@@ -417,10 +426,10 @@ export async function createEnrollmentAction(
             finalAmount: materialFee.toFixed(2),
             tuitionAmount: "0.00",
             materialAmount: materialFee.toFixed(2),
-            dueDate: todayStr,
+            dueDate: receivedDateStr,
             status: "PAID",
             gateway: "SCHOOL_DESK",
-            notes: `Taxa de Material Didático - Pago à vista no cursinho (${classNamesDesc})`,
+            notes: `Taxa de Material Didático - Pago à vista no cursinho em ${receivedDateStr.split("-").reverse().join("/")} (${classNamesDesc})`,
           })
           .returning();
 
@@ -431,7 +440,7 @@ export async function createEnrollmentAction(
           interestAmount: "0.00",
           discountGiven: "0.00",
           totalReceived: materialFee.toFixed(2),
-          paidAt: new Date(),
+          paidAt: receivedPaidAt,
           paymentMethod: "CASH",
           source: "SCHOOL_DESK",
           receivedBy: session?.user?.id || null,
@@ -898,6 +907,7 @@ export async function createEnrollmentAction(
       return {
         enrollmentId: newEnrollment.id,
         enrollmentNumber,
+        enrollmentDate: officialEnrollmentDate.toISOString(),
         totalInstallments,
         courseName: courseNamesDesc,
         className: classNamesDesc,
@@ -944,6 +954,7 @@ export async function createEnrollmentAction(
       success: true,
       enrollmentId: result.enrollmentId,
       enrollmentNumber: result.enrollmentNumber,
+      enrollmentDate: result.enrollmentDate,
       courseName: result.courseName,
       className: result.className,
       allEnrollments: result.allEnrollments,

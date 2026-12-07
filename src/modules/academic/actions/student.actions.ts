@@ -32,6 +32,12 @@ const updateStudentSchema = z.object({
     })
     .optional()
     .nullable(),
+  enrollmentDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Data da matrícula inválida.")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
 });
 
 export type UpdateStudentInput = z.infer<typeof updateStudentSchema>;
@@ -86,6 +92,18 @@ export async function updateStudentAction(input: UpdateStudentInput) {
             })
             .where(eq(users.email, validated.guardian.email.toLowerCase().trim()));
         }
+      }
+
+      // 3. Atualiza a Data Oficial da Matrícula (caso editada)
+      if (validated.enrollmentDate) {
+        const parsedDate = new Date(`${validated.enrollmentDate}T12:00:00-03:00`);
+        await tx
+          .update(enrollments)
+          .set({
+            enrollmentDate: parsedDate,
+            updatedAt: new Date(),
+          })
+          .where(eq(enrollments.studentId, validated.studentId));
       }
     });
 

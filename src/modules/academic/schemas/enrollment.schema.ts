@@ -85,6 +85,14 @@ export const createEnrollmentSchema = z
     discountReason: z.string().optional(),
 
     dueDay: z.coerce.number().int().min(1, "Dia mínimo é 1").max(28, "Dia de vencimento deve ser até 28"),
+    enrollmentDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Data da matrícula inválida (use AAAA-MM-DD)")
+      .optional(),
+    materialPaidAt: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Data do recebimento do material inválida (use AAAA-MM-DD)")
+      .optional(),
     firstInstallmentDate: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Data da 1ª parcela inválida (use AAAA-MM-DD)"),
