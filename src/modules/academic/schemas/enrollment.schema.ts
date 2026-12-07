@@ -88,6 +88,17 @@ export const createEnrollmentSchema = z
     firstInstallmentDate: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Data da 1ª parcela inválida (use AAAA-MM-DD)"),
+    customScheduleEnabled: z.boolean().default(false).optional(),
+    customInstallments: z
+      .array(
+        z.object({
+          dueDate: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/, "Data de vencimento inválida (use AAAA-MM-DD)"),
+          nominalAmount: z.coerce.number().min(0).optional(),
+        })
+      )
+      .optional(),
   })
   .superRefine((data, ctx) => {
     if (!data.classId && (!data.selectedClasses || data.selectedClasses.length === 0)) {

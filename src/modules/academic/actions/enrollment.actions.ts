@@ -319,9 +319,16 @@ export async function createEnrollmentAction(
 
       const courseNamesDesc = resolvedClasses.map((c) => c.targetClass.course.name).join(" + ");
       const classNamesDesc = resolvedClasses.map((c) => c.targetClass.name).join(" + ");
-      const totalInstallments = Math.max(
+      const courseDuration = Math.max(
         ...resolvedClasses.map((c) => c.targetClass.course.durationMonths || 1)
       );
+      const customSchedule =
+        data.customScheduleEnabled &&
+        data.customInstallments &&
+        data.customInstallments.length > 0
+          ? data.customInstallments
+          : null;
+      const totalInstallments = customSchedule ? customSchedule.length : courseDuration;
 
       let enrollmentFeeChargeResult = undefined;
 
@@ -535,17 +542,26 @@ export async function createEnrollmentAction(
       // Todo mês é debitado automaticamente o valor da mensalidade no cartão cadastrado
       // =========================================================================
       if (data.billingMethod === "CREDIT_CARD_RECURRENT" && data.creditCard) {
-        const recurrentCount = Math.max(1, data.recurrentInstallments || totalInstallments);
+        const recurrentCount = customSchedule
+          ? customSchedule.length
+          : Math.max(1, data.recurrentInstallments || totalInstallments);
         const recurrentMaterialPerMonth =
           materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0
             ? Number((materialFee / recurrentCount).toFixed(2))
             : 0;
-        const monthlyTotal = Number((finalMonthlyTuition + recurrentMaterialPerMonth).toFixed(2));
+        const firstCustomDueDate = customSchedule?.[0]?.dueDate || data.firstInstallmentDate;
+        const firstRowNominal =
+          customSchedule?.[0]?.nominalAmount !== undefined
+            ? Number(customSchedule[0].nominalAmount)
+            : totalBaseMonthlyPrice;
+        const firstRowDiscount = Math.min(discountAmount, firstRowNominal);
+        const firstRowFinalTuition = Number((firstRowNominal - firstRowDiscount).toFixed(2));
+        const monthlyTotal = Number((firstRowFinalTuition + recurrentMaterialPerMonth).toFixed(2));
         const subResult = await BillingGatewayService.createSubscriptionCharge(
           {
             description: `Mensalidade Recorrente (${recurrentCount}x) - ${classNamesDesc} (${data.student.fullName})`,
             monthlyAmount: monthlyTotal,
-            nextDueDate: data.firstInstallmentDate,
+            nextDueDate: firstCustomDueDate,
             maxPayments: recurrentCount,
             externalReference: newEnrollment.id,
             creditCard: data.creditCard,
@@ -564,17 +580,28 @@ export async function createEnrollmentAction(
         const cardLast4 = subResult.cardLast4 || data.creditCard.number.slice(-4);
 
         for (let i = 0; i < recurrentCount; i++) {
-          const targetDate = new Date(startYear, startMonth - 1 + i, 1);
-          const year = targetDate.getFullYear();
-          const month = targetDate.getMonth() + 1;
-          const dueDayFormatted = String(data.dueDay).padStart(2, "0");
-          const monthFormatted = String(month).padStart(2, "0");
-          let dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          let dueDateString = customSchedule?.[i]?.dueDate;
+          if (!dueDateString) {
+            const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+            const year = targetDate.getFullYear();
+            const month = targetDate.getMonth() + 1;
+            const dueDayFormatted = String(data.dueDay).padStart(2, "0");
+            const monthFormatted = String(month).padStart(2, "0");
+            dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          }
           if (dueDateString < todayStr) {
             const safeDate = new Date();
             safeDate.setDate(safeDate.getDate() + 3);
             dueDateString = safeDate.toISOString().split("T")[0];
           }
+
+          const rowNominal =
+            customSchedule?.[i]?.nominalAmount !== undefined
+              ? Number(customSchedule[i].nominalAmount)
+              : totalBaseMonthlyPrice;
+          const rowDiscount = Math.min(discountAmount, rowNominal);
+          const rowFinalTuition = Number((rowNominal - rowDiscount).toFixed(2));
+          const rowFinalTotal = Number((rowFinalTuition + recurrentMaterialPerMonth).toFixed(2));
 
           invoiceRecords.push({
             id: crypto.randomUUID(),
@@ -583,10 +610,10 @@ export async function createEnrollmentAction(
             invoiceType: "TUITION" as const,
             installmentNumber: i + 1,
             totalInstallments: recurrentCount,
-            amount: (totalBaseMonthlyPrice + recurrentMaterialPerMonth).toFixed(2),
-            discountAmount: discountAmount.toFixed(2),
-            finalAmount: monthlyTotal.toFixed(2),
-            tuitionAmount: finalMonthlyTuition.toFixed(2),
+            amount: (rowNominal + recurrentMaterialPerMonth).toFixed(2),
+            discountAmount: rowDiscount.toFixed(2),
+            finalAmount: rowFinalTotal.toFixed(2),
+            tuitionAmount: rowFinalTuition.toFixed(2),
             materialAmount: recurrentMaterialPerMonth.toFixed(2),
             isUnified: false,
             unifiedDetails: null,
@@ -610,10 +637,17 @@ export async function createEnrollmentAction(
         const chosenInstallments = data.creditCardInstallments || totalInstallments;
         const dilutedTotalMaterial =
           materialPaymentMode === "INSTALLMENT_WITH_TUITION" && materialFee > 0 ? materialFee : 0;
-        const totalContract = Number(
-          (finalMonthlyTuition * totalInstallments + dilutedTotalMaterial).toFixed(2)
-        );
+        const totalContractTuition = customSchedule
+          ? customSchedule.reduce((sum, item) => {
+              const rowNom =
+                item.nominalAmount !== undefined ? Number(item.nominalAmount) : totalBaseMonthlyPrice;
+              const rowDisc = Math.min(discountAmount, rowNom);
+              return sum + (rowNom - rowDisc);
+            }, 0)
+          : finalMonthlyTuition * totalInstallments;
+        const totalContract = Number((totalContractTuition + dilutedTotalMaterial).toFixed(2));
         const installmentValue = Number((totalContract / chosenInstallments).toFixed(2));
+        const firstCustomDueDate = customSchedule?.[0]?.dueDate || data.firstInstallmentDate;
 
         let chargeResult: any = undefined;
         if (data.creditCard) {
@@ -622,7 +656,7 @@ export async function createEnrollmentAction(
               id: crypto.randomUUID(),
               description: `Cursos Parcelados ${chosenInstallments}x - ${classNamesDesc} (${data.student.fullName})`,
               finalAmount: totalContract,
-              dueDate: data.firstInstallmentDate,
+              dueDate: firstCustomDueDate,
               invoiceType: "TUITION",
               billingType: "CREDIT_CARD",
               installmentCount: chosenInstallments,
@@ -642,9 +676,10 @@ export async function createEnrollmentAction(
 
         const isPaid = Boolean(chargeResult?.isPaid);
         const cardLast4 = data.creditCard ? data.creditCard.number.slice(-4) : undefined;
+        const [cardStartYear, cardStartMonth] = firstCustomDueDate.split("-").map(Number);
 
         for (let i = 0; i < chosenInstallments; i++) {
-          const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+          const targetDate = new Date(cardStartYear, cardStartMonth - 1 + i, 1);
           const year = targetDate.getFullYear();
           const month = targetDate.getMonth() + 1;
           const dueDayFormatted = String(data.dueDay).padStart(2, "0");
@@ -688,28 +723,45 @@ export async function createEnrollmentAction(
         }
       } else {
         // =========================================================================
-        // CASO 3: BOLETO BANCÁRIO & PIX (CARNÊ MENSAL REGULAR)
+        // CASO 3: BOLETO BANCÁRIO & PIX (CARNÊ MENSAL REGULAR OU PERSONALIZADO)
         // =========================================================================
         for (let i = 0; i < totalInstallments; i++) {
-          const targetDate = new Date(startYear, startMonth - 1 + i, 1);
-          const year = targetDate.getFullYear();
-          const month = targetDate.getMonth() + 1;
+          let dueDateString = customSchedule?.[i]?.dueDate;
+          let yearMonthPrefix = "";
 
-          const dueDayFormatted = String(data.dueDay).padStart(2, "0");
-          const monthFormatted = String(month).padStart(2, "0");
-          let dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          if (dueDateString) {
+            yearMonthPrefix = dueDateString.slice(0, 7);
+          } else {
+            const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+            const year = targetDate.getFullYear();
+            const month = targetDate.getMonth() + 1;
+            const dueDayFormatted = String(data.dueDay).padStart(2, "0");
+            const monthFormatted = String(month).padStart(2, "0");
+            yearMonthPrefix = `${year}-${monthFormatted}`;
+            dueDateString = `${yearMonthPrefix}-${dueDayFormatted}`;
+          }
+
           if (dueDateString < todayStr) {
             const safeDate = new Date();
             safeDate.setDate(safeDate.getDate() + 3);
             dueDateString = safeDate.toISOString().split("T")[0];
+            yearMonthPrefix = dueDateString.slice(0, 7);
           }
 
           // Verifica se há fatura pendente de outro cursinho no mesmo mês/ano
-          const existingInvoiceForMonth = existingPendingInvoices.find(
-            (inv) => inv.dueDate.startsWith(`${year}-${monthFormatted}`)
+          const existingInvoiceForMonth = existingPendingInvoices.find((inv) =>
+            inv.dueDate.startsWith(yearMonthPrefix)
           );
 
           const monthlyMaterialRate = getMaterialRateForIndex(i);
+          const rowBaseMonthlyPrice =
+            customSchedule?.[i]?.nominalAmount !== undefined
+              ? Number(customSchedule[i].nominalAmount)
+              : totalBaseMonthlyPrice;
+          const rowDiscountAmount = Math.min(discountAmount, rowBaseMonthlyPrice);
+          const rowFinalMonthlyTuition = Number(
+            (rowBaseMonthlyPrice - rowDiscountAmount).toFixed(2)
+          );
 
           // Se unificação estiver habilitada e existir fatura anterior no mesmo mês:
           if (data.unifyWithExistingInvoices && existingInvoiceForMonth) {
@@ -719,13 +771,13 @@ export async function createEnrollmentAction(
             );
             const prevMaterial = Number(existingInvoiceForMonth.materialAmount || 0);
 
-            const combinedTuition = Number((prevTuition + finalMonthlyTuition).toFixed(2));
+            const combinedTuition = Number((prevTuition + rowFinalMonthlyTuition).toFixed(2));
             const combinedMaterial = Number((prevMaterial + monthlyMaterialRate).toFixed(2));
             const combinedTotal = Number(
-              (prevFinal + finalMonthlyTuition + monthlyMaterialRate).toFixed(2)
+              (prevFinal + rowFinalMonthlyTuition + monthlyMaterialRate).toFixed(2)
             );
 
-            const unifiedDetails = `Boleto Unificado Multiturma: Mensalidade anterior + ${classNamesDesc} (R$ ${finalMonthlyTuition.toFixed(2)})${monthlyMaterialRate > 0 ? ` + Material (R$ ${monthlyMaterialRate.toFixed(2)})` : ""}`;
+            const unifiedDetails = `Boleto Unificado Multiturma: Mensalidade anterior + ${classNamesDesc} (R$ ${rowFinalMonthlyTuition.toFixed(2)})${monthlyMaterialRate > 0 ? ` + Material (R$ ${monthlyMaterialRate.toFixed(2)})` : ""}`;
 
             // Regenera cobrança no gateway com o valor consolidado somado
             const unifiedCharge = await BillingGatewayService.createCharge(
@@ -773,13 +825,13 @@ export async function createEnrollmentAction(
           // Fatura regular desta turma (ou primeira do mês)
           const invoiceId = crypto.randomUUID();
           const nominalInstallmentTotal = Number(
-            (totalBaseMonthlyPrice + monthlyMaterialRate).toFixed(2)
+            (rowBaseMonthlyPrice + monthlyMaterialRate).toFixed(2)
           );
           const finalInstallmentTotal = Number(
-            (finalMonthlyTuition + monthlyMaterialRate).toFixed(2)
+            (rowFinalMonthlyTuition + monthlyMaterialRate).toFixed(2)
           );
           const chargeDesc =
-            discountAmount > 0
+            rowDiscountAmount > 0
               ? `Mensalidade ${i + 1}/${totalInstallments} (${courseNamesDesc}) - Desconto de pontualidade até o vencimento`
               : monthlyMaterialRate > 0
               ? `Mensalidade ${i + 1}/${totalInstallments} (${courseNamesDesc}) + Material Didático`
@@ -790,7 +842,7 @@ export async function createEnrollmentAction(
               id: invoiceId,
               description: chargeDesc,
               amount: nominalInstallmentTotal,
-              discountAmount: discountAmount,
+              discountAmount: rowDiscountAmount,
               finalAmount: finalInstallmentTotal,
               dueDate: dueDateString,
               invoiceType: "TUITION",
@@ -813,9 +865,9 @@ export async function createEnrollmentAction(
             installmentNumber: i + 1,
             totalInstallments,
             amount: nominalInstallmentTotal.toFixed(2),
-            discountAmount: discountAmount.toFixed(2),
+            discountAmount: rowDiscountAmount.toFixed(2),
             finalAmount: finalInstallmentTotal.toFixed(2),
-            tuitionAmount: finalMonthlyTuition.toFixed(2),
+            tuitionAmount: rowFinalMonthlyTuition.toFixed(2),
             materialAmount: monthlyMaterialRate.toFixed(2),
             isUnified: false,
             unifiedDetails: null,
@@ -828,10 +880,10 @@ export async function createEnrollmentAction(
             pixQrCodeUrl: charge.pixQrCodeUrl,
             barcode: charge.barcode,
             notes:
-              discountAmount > 0
+              rowDiscountAmount > 0
                 ? `Mensalidade com desconto até o vencimento: R$ ${finalInstallmentTotal.toFixed(2)} (Valor normal após vencimento: R$ ${nominalInstallmentTotal.toFixed(2)}) [${courseNamesDesc}] [Faturamento: ${billingAccountLabel}]`
                 : monthlyMaterialRate > 0
-                ? `Mensalidade R$ ${finalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)} [${courseNamesDesc}] [Faturamento: ${billingAccountLabel}]`
+                ? `Mensalidade R$ ${rowFinalMonthlyTuition.toFixed(2)} + Taxa de Material R$ ${monthlyMaterialRate.toFixed(2)} [${courseNamesDesc}] [Faturamento: ${billingAccountLabel}]`
                 : `Mensalidade regular - ${courseNamesDesc} [Faturamento: ${billingAccountLabel}]`,
             lastSyncedAt: new Date(),
           });

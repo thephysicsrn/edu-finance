@@ -32,6 +32,9 @@ import {
   Plus,
   Trash2,
   Sparkles,
+  Calendar,
+  SlidersHorizontal,
+  RefreshCw,
 } from "lucide-react";
 import { EnrollmentReceipt, EnrollmentReceiptData } from "./enrollment-receipt";
 import {
@@ -142,6 +145,22 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     const d = new Date(now.getFullYear(), targetMonth, 10);
     return d.toISOString().split("T")[0];
   });
+
+  // Personalização avançada do cronograma de cobranças (mês inicial, final e datas individuais)
+  const [customScheduleEnabled, setCustomScheduleEnabled] = useState<boolean>(false);
+  const [customStartMonth, setCustomStartMonth] = useState<string>(() =>
+    firstDate.slice(0, 7)
+  );
+  const [customEndMonth, setCustomEndMonth] = useState<string>(() => {
+    const [y, m] = firstDate.slice(0, 7).split("-").map(Number);
+    const defaultMonths = Math.max(1, availableClasses[0]?.course?.durationMonths || 10);
+    const d = new Date(y, m - 1 + (defaultMonths - 1), 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [customFirstExactDate, setCustomFirstExactDate] = useState<string>("");
+  const [customInstallments, setCustomInstallments] = useState<
+    Array<{ dueDate: string; nominalAmount: number }>
+  >([]);
 
   const [student, setStudent] = useState({
     fullName: "",
@@ -314,19 +333,118 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
 
   const totalTuitionContract = Number((finalPrice * durationMonths).toFixed(2));
 
+  function buildCustomScheduleRows(
+    startYM: string,
+    endYM: string,
+    targetDueDay: number,
+    nominalVal: number,
+    firstExactOverride?: string
+  ) {
+    if (!startYM || !endYM) return [];
+    const [sY, sM] = startYM.split("-").map(Number);
+    const [eY, eM] = endYM.split("-").map(Number);
+    if (!sY || !sM || !eY || !eM) return [];
+
+    const diffMonths = (eY - sY) * 12 + (eM - sM);
+    if (diffMonths < 0) return [];
+    const safeCount = Math.min(diffMonths + 1, 24);
+    const dayStr = String(Math.min(28, Math.max(1, targetDueDay))).padStart(2, "0");
+
+    const rows: Array<{ dueDate: string; nominalAmount: number }> = [];
+    for (let i = 0; i < safeCount; i++) {
+      const d = new Date(sY, sM - 1 + i, 1);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const defaultDate = `${y}-${m}-${dayStr}`;
+      rows.push({
+        dueDate: i === 0 && firstExactOverride ? firstExactOverride : defaultDate,
+        nominalAmount: nominalVal,
+      });
+    }
+    return rows;
+  }
+
+  function handleToggleCustomSchedule(checked: boolean) {
+    setCustomScheduleEnabled(checked);
+    if (checked) {
+      const startYM = customStartMonth || firstDate.slice(0, 7);
+      const endYM = customEndMonth || startYM;
+      const rows = buildCustomScheduleRows(
+        startYM,
+        endYM,
+        dueDay,
+        basePrice,
+        customFirstExactDate
+      );
+      setCustomInstallments(
+        rows.length > 0
+          ? rows
+          : [{ dueDate: firstDate, nominalAmount: basePrice }]
+      );
+    }
+  }
+
+  function refreshCustomSchedule(
+    nextStartYM = customStartMonth,
+    nextEndYM = customEndMonth,
+    nextDueDay = dueDay,
+    nextNominal = basePrice,
+    nextFirstExact = customFirstExactDate
+  ) {
+    const rows = buildCustomScheduleRows(
+      nextStartYM,
+      nextEndYM,
+      nextDueDay,
+      nextNominal,
+      nextFirstExact
+    );
+    if (rows.length > 0) {
+      setCustomInstallments(rows);
+    }
+  }
+
+  function formatMonthLabel(dateStr: string) {
+    const [y, m] = dateStr.split("-").map(Number);
+    if (!y || !m) return dateStr;
+    const monthsPt = [
+      "Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+      "Jul", "Ago", "Set", "Out", "Nov", "Dez",
+    ];
+    return `${monthsPt[m - 1] || m}/${y}`;
+  }
+
+  const effectiveCustomCount =
+    customScheduleEnabled && customInstallments.length > 0
+      ? customInstallments.length
+      : null;
+
+  const totalContractMonths = effectiveCustomCount
+    ? effectiveCustomCount
+    : billingMethod === "CREDIT_CARD_RECURRENT"
+    ? Math.max(1, recurrentInstallments)
+    : durationMonths;
+
   // Cota mensal de material integrada junto com as mensalidades (somente se diluído)
   const activeMaterialDivisor =
     billingMethod === "CREDIT_CARD_RECURRENT"
-      ? Math.max(1, recurrentInstallments)
+      ? totalContractMonths
       : Math.max(1, materialInstallments);
   const monthlyMaterial =
     isMaterialDiluted && materialFee > 0
       ? Number((materialFee / activeMaterialDivisor).toFixed(2))
       : 0;
   const finalCombinedMonthlyInvoice = Number((finalPrice + monthlyMaterial).toFixed(2));
-  const totalContractMonths =
-    billingMethod === "CREDIT_CARD_RECURRENT" ? Math.max(1, recurrentInstallments) : durationMonths;
-  const totalTuitionForPlan = Number((finalPrice * totalContractMonths).toFixed(2));
+  const totalTuitionForPlan =
+    customScheduleEnabled && customInstallments.length > 0
+      ? Number(
+          customInstallments
+            .reduce((sum, item) => {
+              const rowDisc = Math.min(discountAmount, Number(item.nominalAmount || 0));
+              return sum + Math.max(0, Number(item.nominalAmount || 0) - rowDisc);
+            }, 0)
+            .toFixed(2)
+        )
+      : Number((finalPrice * totalContractMonths).toFixed(2));
   const grandTotal = Number((totalTuitionForPlan + materialFee).toFixed(2));
 
   function detectCardBrand(num: string) {
@@ -376,7 +494,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         creditCardInstallments:
           billingMethod === "CREDIT_CARD_INSTALLMENTS" ? creditCardInstallments : undefined,
         recurrentInstallments:
-          billingMethod === "CREDIT_CARD_RECURRENT" ? recurrentInstallments : undefined,
+          billingMethod === "CREDIT_CARD_RECURRENT"
+            ? effectiveCustomCount || recurrentInstallments
+            : undefined,
         creditCard:
           isCardRequired || hasCardProvided
             ? {
@@ -393,7 +513,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         materialFee,
         materialInstallments: isMaterialDiluted
           ? billingMethod === "CREDIT_CARD_RECURRENT"
-            ? recurrentInstallments
+            ? effectiveCustomCount || recurrentInstallments
             : materialInstallments
           : 1,
         materialPaymentMode,
@@ -402,7 +522,12 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         discountPercentage: effectiveDiscountPercent,
         discountReason: discountAmount > 0 ? "Desconto de Pontualidade (Até o Vencimento)" : undefined,
         dueDay,
-        firstInstallmentDate: firstDate,
+        firstInstallmentDate:
+          customScheduleEnabled && customInstallments[0]?.dueDate
+            ? customInstallments[0].dueDate
+            : firstDate,
+        customScheduleEnabled,
+        customInstallments: customScheduleEnabled ? customInstallments : undefined,
         isSelfResponsible,
         guardian: effectiveGuardian,
         student,
@@ -1158,13 +1283,19 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   id="dueDay"
                   className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
                   value={dueDay}
-                  onChange={(e) => setDueDay(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextDay = Number(e.target.value);
+                    setDueDay(nextDay);
+                    if (customScheduleEnabled) {
+                      refreshCustomSchedule(customStartMonth, customEndMonth, nextDay);
+                    }
+                  }}
                 >
-                  <option value={5}>Dia 05 de cada mês</option>
-                  <option value={10}>Dia 10 de cada mês (Padrão)</option>
-                  <option value={15}>Dia 15 de cada mês</option>
-                  <option value={20}>Dia 20 de cada mês</option>
-                  <option value={25}>Dia 25 de cada mês</option>
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      Dia {String(d).padStart(2, "0")} de cada mês {d === 10 ? "(Padrão)" : ""}
+                    </option>
+                  ))}
                 </select>
                 <span className="text-[11px] text-slate-400">Data limite para o desconto de pontualidade</span>
               </div>
@@ -1761,6 +1892,289 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
               </label>
             </div>
 
+            {/* ============================================================== */}
+            {/* PERSONALIZAR COBRANÇAS (PERÍODO DE MESES RESTANTES & DATAS)    */}
+            {/* ============================================================== */}
+            <div
+              className={`rounded-xl border transition-all ${
+                customScheduleEnabled
+                  ? "border-indigo-300 bg-indigo-50/30 shadow-xs"
+                  : "border-slate-200 bg-slate-50/60"
+              }`}
+            >
+              <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <label
+                  htmlFor="customScheduleToggle"
+                  className="flex items-start gap-3 cursor-pointer flex-1"
+                >
+                  <input
+                    type="checkbox"
+                    id="customScheduleToggle"
+                    checked={customScheduleEnabled}
+                    onChange={(e) => handleToggleCustomSchedule(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <div className="text-xs">
+                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
+                      Personalizar Cobranças (Definir mês de início, término e datas)
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-0.5">
+                      {customScheduleEnabled
+                        ? `Cronograma personalizado ativo: ${customInstallments.length} parcela(s) configurada(s) de ${formatMonthLabel(
+                            customStartMonth
+                          )} até ${formatMonthLabel(customEndMonth)}.`
+                        : `Padrão automático: ${durationMonths} mensalidade(s) iniciando em ${formatMonthLabel(
+                            firstDate
+                          )} todo dia ${String(dueDay).padStart(2, "0")}. Marque para cobrar apenas os meses restantes ou ajustar datas.`}
+                    </span>
+                  </div>
+                </label>
+
+                {customScheduleEnabled && (
+                  <Badge className="bg-indigo-600 text-white text-[10px] font-bold">
+                    {customInstallments.length} {customInstallments.length === 1 ? "mês" : "meses"} a cobrar
+                  </Badge>
+                )}
+              </div>
+
+              {customScheduleEnabled && (
+                <div className="px-4 pb-4 pt-3 border-t border-indigo-200/70 space-y-4">
+                  {/* Parâmetros do Período Personalizado */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white p-3.5 rounded-xl border border-indigo-100">
+                    <div>
+                      <Label htmlFor="customStartMonth" className="text-xs font-semibold text-slate-700">
+                        Mês que Inicia as Cobranças *
+                      </Label>
+                      <Input
+                        id="customStartMonth"
+                        type="month"
+                        value={customStartMonth}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomStartMonth(val);
+                          if (val > customEndMonth) {
+                            setCustomEndMonth(val);
+                            refreshCustomSchedule(val, val, dueDay);
+                          } else {
+                            refreshCustomSchedule(val, customEndMonth, dueDay);
+                          }
+                        }}
+                        className="mt-1 h-9 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <Label htmlFor="customEndMonth" className="text-xs font-semibold text-slate-700">
+                        Mês que Termina as Cobranças *
+                      </Label>
+                      <Input
+                        id="customEndMonth"
+                        type="month"
+                        min={customStartMonth}
+                        value={customEndMonth}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomEndMonth(val);
+                          refreshCustomSchedule(customStartMonth, val, dueDay);
+                        }}
+                        className="mt-1 h-9 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <Label htmlFor="customDueDaySelect" className="text-xs font-semibold text-slate-700">
+                        Dia de Vencimento Mensal *
+                      </Label>
+                      <select
+                        id="customDueDaySelect"
+                        value={dueDay}
+                        onChange={(e) => {
+                          const nextDay = Number(e.target.value);
+                          setDueDay(nextDay);
+                          refreshCustomSchedule(customStartMonth, customEndMonth, nextDay);
+                        }}
+                        className="mt-1 w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      >
+                        {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={d}>
+                            Todo dia {String(d).padStart(2, "0")}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="customFirstExact" className="text-xs font-semibold text-slate-700">
+                        1ª Parcela em Data Específica (opcional)
+                      </Label>
+                      <div className="flex gap-1.5 mt-1">
+                        <Input
+                          id="customFirstExact"
+                          type="date"
+                          value={customFirstExactDate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomFirstExactDate(val);
+                            refreshCustomSchedule(
+                              customStartMonth,
+                              customEndMonth,
+                              dueDay,
+                              basePrice,
+                              val
+                            );
+                          }}
+                          className="h-9 text-xs flex-1"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            refreshCustomSchedule(
+                              customStartMonth,
+                              customEndMonth,
+                              dueDay,
+                              basePrice,
+                              customFirstExactDate
+                            )
+                          }
+                          className="h-9 px-2.5 text-xs cursor-pointer"
+                          title="Regerar parcelas com esses parâmetros"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Prévia Editável das Parcelas */}
+                  <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                        Cronograma dos Meses a Cobrar (Edite data ou valor se precisar)
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          const lastDate =
+                            customInstallments[customInstallments.length - 1]?.dueDate || firstDate;
+                          const [y, m] = lastDate.split("-").map(Number);
+                          const nextMonth = new Date(y, m, 1);
+                          const nextDue = `${nextMonth.getFullYear()}-${String(
+                            nextMonth.getMonth() + 1
+                          ).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
+                          setCustomInstallments((prev) => [
+                            ...prev,
+                            { dueDate: nextDue, nominalAmount: basePrice },
+                          ]);
+                        }}
+                        className="h-7 text-[11px] gap-1 text-indigo-700 border-indigo-200 hover:bg-indigo-50 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Adicionar Mês
+                      </Button>
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                      {customInstallments.map((item, idx) => {
+                        const rowMat =
+                          isMaterialDiluted && materialFee > 0 && idx < activeMaterialDivisor
+                            ? Number((materialFee / activeMaterialDivisor).toFixed(2))
+                            : 0;
+                        const rowDiscount = Math.min(discountAmount, Number(item.nominalAmount || 0));
+                        const rowFinal = Math.max(0, Number(item.nominalAmount || 0) - rowDiscount + rowMat);
+                        const todayIso = new Date().toISOString().split("T")[0];
+                        const isPastDate = item.dueDate < todayIso;
+
+                        return (
+                          <div
+                            key={`custom-inst-${idx}`}
+                            className="px-3.5 py-2 grid grid-cols-12 gap-2 items-center text-xs hover:bg-slate-50/70"
+                          >
+                            <div className="col-span-2 sm:col-span-2 font-mono font-bold text-slate-600">
+                              {String(idx + 1).padStart(2, "0")}/{String(customInstallments.length).padStart(2, "0")}
+                              <span className="block text-[10px] font-sans font-normal text-slate-400">
+                                {formatMonthLabel(item.dueDate)}
+                              </span>
+                            </div>
+
+                            <div className="col-span-5 sm:col-span-4">
+                              <Input
+                                type="date"
+                                value={item.dueDate}
+                                onChange={(e) => {
+                                  const next = [...customInstallments];
+                                  next[idx] = { ...next[idx], dueDate: e.target.value };
+                                  setCustomInstallments(next);
+                                }}
+                                className={`h-8 text-xs ${
+                                  isPastDate ? "border-amber-300 bg-amber-50/40" : ""
+                                }`}
+                              />
+                            </div>
+
+                            <div className="col-span-4 sm:col-span-3">
+                              <div className="relative">
+                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">
+                                  R$
+                                </span>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  step="10"
+                                  value={item.nominalAmount}
+                                  onChange={(e) => {
+                                    const next = [...customInstallments];
+                                    next[idx] = {
+                                      ...next[idx],
+                                      nominalAmount: Number(e.target.value),
+                                    };
+                                    setCustomInstallments(next);
+                                  }}
+                                  className="h-8 pl-7 text-xs font-semibold"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="hidden sm:block sm:col-span-2 text-right">
+                              <span className="font-bold text-emerald-700 block">
+                                {formatCurrency(rowFinal)}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {rowDiscount > 0 ? "c/ desc." : "integral"}
+                                {rowMat > 0 ? " + mat." : ""}
+                              </span>
+                            </div>
+
+                            <div className="col-span-1 text-right">
+                              {customInstallments.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCustomInstallments((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Remover esta parcela"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Simulação Consolidada do Contrato */}
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-2 md:grid-cols-5 gap-3">
               <div>
@@ -1836,7 +2250,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   {billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? `${creditCardInstallments} parcelas no cartão`
                     : billingMethod === "CREDIT_CARD_RECURRENT"
-                    ? `${recurrentInstallments} parcelas recorrentes`
+                    ? `${totalContractMonths} parcelas recorrentes`
+                    : customScheduleEnabled
+                    ? `${totalContractMonths} meses personalizados`
                     : `${durationMonths} meses totais`}
                 </span>
               </div>
