@@ -84,9 +84,15 @@ export async function createEnrollmentAction(
 
   const validationResult = createEnrollmentSchema.safeParse(rawData);
   if (!validationResult.success) {
+    const issueMessages = validationResult.error.issues
+      .map((issue) => issue.message)
+      .filter((msg, idx, arr) => arr.indexOf(msg) === idx);
     return {
       success: false,
-      error: "Dados de matrícula inválidos. Verifique os campos destacados.",
+      error:
+        issueMessages.length > 0
+          ? `Verifique os dados informados: ${issueMessages.join(" • ")}`
+          : "Dados de matrícula inválidos. Verifique os campos destacados.",
       fieldErrors: validationResult.error.flatten().fieldErrors,
     };
   }

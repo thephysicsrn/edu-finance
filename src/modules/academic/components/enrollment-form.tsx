@@ -308,9 +308,10 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     (c) => c.id === selectedClassesList[0]?.classId
   );
   const selectedClass = primarySelectedClass;
-  const basePrice = selectedClassesList.reduce(
-    (sum, item) => sum + (Number(item.monthlyFee) || 0),
-    0
+  const basePrice = Number(
+    selectedClassesList
+      .reduce((sum, item) => sum + (Number(item.monthlyFee) || 0), 0)
+      .toFixed(2)
   );
   const durationMonths = Math.max(
     ...selectedClassesList.map((item) => {
@@ -1244,7 +1245,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                         id={`class-fee-${idx}`}
                         type="number"
                         min={0}
-                        step="10"
+                        step="0.01"
                         value={row.monthlyFee}
                         onChange={(e) => handleClassRowFeeChange(idx, Number(e.target.value))}
                         className="h-9 bg-white font-semibold text-indigo-900 text-xs"
@@ -1371,7 +1372,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                     id="materialFee"
                     type="number"
                     min={0}
-                    step="10"
+                    step="0.01"
                     className="h-9 flex-1"
                     value={materialFee}
                     onChange={(e) => setMaterialFee(Number(e.target.value))}
@@ -1501,7 +1502,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                         id="untilDuePrice"
                         type="number"
                         min={0}
-                        step="10"
+                        step="0.01"
                         value={priceUntilDueInput !== "" ? priceUntilDueInput : finalPrice}
                         onChange={(e) => setPriceUntilDueInput(e.target.value)}
                         placeholder={`Ex: 250 (Normal: ${basePrice})`}
@@ -1522,7 +1523,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                         id="discountAmountInput"
                         type="number"
                         min={0}
-                        step="10"
+                        step="0.01"
                         value={discountAmountVal}
                         onChange={(e) => setDiscountAmountVal(Number(e.target.value))}
                         placeholder="Ex: 100"
@@ -1544,6 +1545,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                         type="number"
                         min={0}
                         max={100}
+                        step="0.01"
                         value={discountPercent}
                         onChange={(e) => setDiscountPercent(Number(e.target.value))}
                         placeholder="Ex: 15"
@@ -2179,7 +2181,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                                 <Input
                                   type="number"
                                   min={0}
-                                  step="10"
+                                  step="0.01"
                                   value={item.nominalAmount}
                                   onChange={(e) => {
                                     const next = [...customInstallments];
@@ -2313,6 +2315,14 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             </div>
           </CardContent>
         </Card>
+
+        {/* Feedback de erro próximo ao botão de envio para não passar despercebido */}
+        {feedback?.type === "error" && (
+          <div className="p-4 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 flex items-center gap-3">
+            <AlertCircle className="h-5 w-5 text-rose-600 flex-shrink-0" />
+            <p className="text-sm font-medium">{feedback.text}</p>
+          </div>
+        )}
 
         {/* Botão de Envio */}
         <div className="flex justify-end gap-4">
