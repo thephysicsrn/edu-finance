@@ -105,10 +105,22 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   // Conta Asaas para Faturamento: CALL (Conta Principal) ou PARTNER (Conta Parceira)
   const [billingGatewayAccount, setBillingGatewayAccount] = useState<"CALL" | "PARTNER">("CALL");
   
-  // Forma de Cobrança: Carnê Boleto/PIX, Cartão Parcelado ou Cartão Recorrente
+  // Forma de Cobrança: Carnê Boleto/PIX, Cartão Parcelado, Cartão Recorrente ou Pagamento Externo (Transição)
   const [billingMethod, setBillingMethod] = useState<
-    "BOLETO_PIX" | "CREDIT_CARD_INSTALLMENTS" | "CREDIT_CARD_RECURRENT"
+    "BOLETO_PIX" | "CREDIT_CARD_INSTALLMENTS" | "CREDIT_CARD_RECURRENT" | "EXTERNAL_PAYMENT"
   >("BOLETO_PIX");
+  const [externalPaymentMethod, setExternalPaymentMethod] = useState<
+    "CREDIT_CARD" | "DEBIT_CARD" | "PIX" | "CASH" | "BOLETO" | "BANK_TRANSFER"
+  >("CREDIT_CARD");
+  const [externalPaymentInstallments, setExternalPaymentInstallments] = useState<number>(1);
+  const [externalPaymentPaidAt, setExternalPaymentPaidAt] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate()
+    ).padStart(2, "0")}`;
+  });
+  const [externalPaymentPaidAtCustom, setExternalPaymentPaidAtCustom] = useState<boolean>(false);
+  const [externalPaymentNotes, setExternalPaymentNotes] = useState<string>("");
   const [creditCardInstallments, setCreditCardInstallments] = useState<number>(1);
   const [recurrentInstallments, setRecurrentInstallments] = useState<number>(
     availableClasses[0]?.course?.durationMonths || 10
@@ -461,6 +473,29 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
       : Number((finalPrice * totalContractMonths).toFixed(2));
   const grandTotal = Number((totalTuitionForPlan + materialFee).toFixed(2));
 
+  const isExternalPayment = billingMethod === "EXTERNAL_PAYMENT";
+
+  function getExternalPaymentLabel() {
+    switch (externalPaymentMethod) {
+      case "CREDIT_CARD":
+        return externalPaymentInstallments > 1
+          ? `Cartão de Crédito (${externalPaymentInstallments}x)`
+          : "Cartão de Crédito (À Vista)";
+      case "PIX":
+        return "À Vista — PIX";
+      case "CASH":
+        return "À Vista — Dinheiro";
+      case "DEBIT_CARD":
+        return "À Vista — Cartão de Débito";
+      case "BOLETO":
+        return "Boleto Externo";
+      case "BANK_TRANSFER":
+        return "Transferência Bancária";
+      default:
+        return "À Vista";
+    }
+  }
+
   function detectCardBrand(num: string) {
     const clean = num.replace(/\D/g, "");
     if (clean.startsWith("4")) return "Visa";
@@ -505,6 +540,15 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         })),
         billingGatewayAccount,
         billingMethod,
+        externalPayment: isExternalPayment
+          ? {
+              method: externalPaymentMethod,
+              installments:
+                externalPaymentMethod === "CREDIT_CARD" ? externalPaymentInstallments : 1,
+              paidAt: externalPaymentPaidAt,
+              notes: externalPaymentNotes.trim() || undefined,
+            }
+          : undefined,
         creditCardInstallments:
           billingMethod === "CREDIT_CARD_INSTALLMENTS" ? creditCardInstallments : undefined,
         recurrentInstallments:
@@ -512,7 +556,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             ? effectiveCustomCount || recurrentInstallments
             : undefined,
         creditCard:
-          isCardRequired || hasCardProvided
+          !isExternalPayment && (isCardRequired || hasCardProvided)
             ? {
                 holderName: creditCard.holderName,
                 number: cleanCardNum,
@@ -531,7 +575,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             : materialInstallments
           : 1,
         materialPaymentMode,
-        unifyWithExistingInvoices,
+        unifyWithExistingInvoices: isExternalPayment ? false : unifyWithExistingInvoices,
         discountAmount,
         discountPercentage: effectiveDiscountPercent,
         discountReason: discountAmount > 0 ? "Desconto de Pontualidade (Até o Vencimento)" : undefined,
@@ -609,7 +653,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             dueDay,
             totalInstallments: durationMonths,
             paymentMethodLabel:
-              billingMethod === "CREDIT_CARD_INSTALLMENTS"
+              billingMethod === "EXTERNAL_PAYMENT"
+                ? `Pagamento Externo — ${getExternalPaymentLabel()} (Quitado)`
+                : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                 ? `Cartão de Crédito (${creditCardInstallments}x)`
                 : billingMethod === "CREDIT_CARD_RECURRENT"
                 ? `Cartão Recorrente (${recurrentInstallments}x Débito Mensal)`
@@ -648,7 +694,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             materialFee,
             totalInstallments: durationMonths,
             paymentMethodLabel:
-              billingMethod === "CREDIT_CARD_INSTALLMENTS"
+              billingMethod === "EXTERNAL_PAYMENT"
+                ? `Pagamento Externo — ${getExternalPaymentLabel()} (Quitado)`
+                : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                 ? `Cartão de Crédito (${creditCardInstallments}x)`
                 : billingMethod === "CREDIT_CARD_RECURRENT"
                 ? `Cartão Recorrente (${recurrentInstallments}x Débito Mensal)`
@@ -1100,7 +1148,54 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
+            {/* Banner Temporário de Transição: Cadastramento com Pagamento Externo */}
+            <div
+              className={`p-4 rounded-xl border-2 transition-all ${
+                isExternalPayment
+                  ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20"
+                  : "border-amber-200 bg-amber-50/50 hover:border-amber-300"
+              }`}
+            >
+              <label
+                htmlFor="externalPaymentQuickToggle"
+                className="flex items-start justify-between gap-3 cursor-pointer select-none"
+              >
+                <div className="flex items-start gap-3">
+                  <input
+                    id="externalPaymentQuickToggle"
+                    type="checkbox"
+                    checked={isExternalPayment}
+                    onChange={(e) =>
+                      setBillingMethod(e.target.checked ? "EXTERNAL_PAYMENT" : "BOLETO_PIX")
+                    }
+                    className="mt-1 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                        Cadastramento Externo — Pagamento já realizado fora da plataforma
+                      </span>
+                      <Badge
+                        variant={isExternalPayment ? "success" : "secondary"}
+                        className={
+                          isExternalPayment
+                            ? "text-[10px]"
+                            : "bg-amber-100 text-amber-900 border-amber-300 text-[10px]"
+                        }
+                      >
+                        {isExternalPayment ? "✓ Ativo (Sem Cobrança Asaas)" : "Modo Transição"}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-snug">
+                      Marque esta opção se o responsável <strong>já pagou no sistema anterior ou por fora</strong>. O aluno será matriculado, a conta/login do responsável será criada normalmente já marcada como <strong>quitada</strong> e <strong>nenhuma cobrança será enviada ao Asaas</strong>.
+                    </p>
+                  </div>
+                </div>
+              </label>
+            </div>
+
             {/* Bloco de Destino do Faturamento: Call Cursos Isolados vs Curso Parceiro */}
+            {!isExternalPayment && (
             <div className="p-4 rounded-xl border border-slate-200 bg-gradient-to-r from-slate-50 via-indigo-50/20 to-slate-50 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1187,6 +1282,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 </div>
               </div>
             </div>
+            )}
 
             {/* Bloco de Seleção de Cursos & Turmas (Suporte a Múltiplos Cursos) */}
             <div className="space-y-3 pt-1">
@@ -1306,6 +1402,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                     setEnrollmentDate(val);
                     if (!materialPaidAtCustom) {
                       setMaterialPaidAt(val);
+                    }
+                    if (!externalPaymentPaidAtCustom) {
+                      setExternalPaymentPaidAt(val);
                     }
                   }}
                 />
@@ -1600,7 +1699,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   Forma de Cobrança & Meio de Pagamento *
                 </Label>
                 <Badge variant="outline" className="text-[10px] text-slate-500">
-                  {billingMethod === "BOLETO_PIX"
+                  {billingMethod === "EXTERNAL_PAYMENT"
+                    ? `Externo • ${getExternalPaymentLabel()}`
+                    : billingMethod === "BOLETO_PIX"
                     ? "Carnê Bancário"
                     : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? `Cartão ${creditCardInstallments}x`
@@ -1608,7 +1709,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 </Badge>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 {/* Opção 1: Carnê Mensal (Boleto & PIX) */}
                 <div
                   onClick={() => setBillingMethod("BOLETO_PIX")}
@@ -1692,7 +1793,147 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                     A secretaria cadastra o cartão e o valor da mensalidade é cobrado todo mês sem ocupar o limite anual.
                   </p>
                 </div>
+
+                {/* Opção 4: Pagamento Externo (Transição / Já Pago Fora da Plataforma) */}
+                <div
+                  onClick={() => setBillingMethod("EXTERNAL_PAYMENT")}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    billingMethod === "EXTERNAL_PAYMENT"
+                      ? "border-emerald-600 bg-emerald-50/40 ring-2 ring-emerald-500/20"
+                      : "border-amber-200 bg-amber-50/20 hover:border-amber-300"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <input
+                      type="radio"
+                      id="methodExternalPayment"
+                      name="billingMethodRadio"
+                      checked={billingMethod === "EXTERNAL_PAYMENT"}
+                      onChange={() => setBillingMethod("EXTERNAL_PAYMENT")}
+                      className="h-4 w-4 text-emerald-600"
+                    />
+                    <label
+                      htmlFor="methodExternalPayment"
+                      className="text-xs font-bold text-slate-900 cursor-pointer flex items-center gap-1"
+                    >
+                      Pagamento Externo
+                      <span className="text-[9px] bg-amber-100 text-amber-900 font-bold px-1.5 py-0.5 rounded">
+                        Já Pago
+                      </span>
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-500 pl-6">
+                    Pago fora da plataforma (transição). Salva o aluno, cria o login do responsável já quitado e não gera cobrança no Asaas.
+                  </p>
+                </div>
               </div>
+
+              {/* Bloco Condicional 0: Detalhes do Pagamento Externo (Transição) */}
+              {billingMethod === "EXTERNAL_PAYMENT" && (
+                <div className="p-4 rounded-xl border-2 border-emerald-300 bg-emerald-50/40 space-y-4 mt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/80 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                      <div>
+                        <span className="text-xs font-bold text-emerald-950 block">
+                          Detalhes do Pagamento Externo (Já Efetuado Fora da Plataforma)
+                        </span>
+                        <span className="text-[11px] text-emerald-800/80">
+                          Informe apenas para registro interno e exibição no Portal do Responsável como assinatura/matrícula quitada.
+                        </span>
+                      </div>
+                    </div>
+                    <Badge className="bg-emerald-600 text-white font-bold text-[10px]">
+                      ✓ Sem Cobrança no Asaas
+                    </Badge>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label className="text-xs font-bold text-slate-800 block">
+                      Como foi realizado o pagamento externo? *
+                    </Label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                      {(
+                        [
+                          { id: "CREDIT_CARD", label: "Cartão de Crédito" },
+                          { id: "PIX", label: "À Vista (PIX)" },
+                          { id: "CASH", label: "À Vista (Dinheiro)" },
+                          { id: "DEBIT_CARD", label: "À Vista (Débito)" },
+                          { id: "BOLETO", label: "Boleto Externo" },
+                          { id: "BANK_TRANSFER", label: "Transferência" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setExternalPaymentMethod(opt.id)}
+                          className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-all text-center cursor-pointer ${
+                            externalPaymentMethod === opt.id
+                              ? "bg-emerald-600 text-white border-emerald-700 shadow-xs"
+                              : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {externalPaymentMethod === "CREDIT_CARD" && (
+                      <div>
+                        <Label htmlFor="externalCardInstallments" className="text-xs font-semibold text-slate-700">
+                          Parcelamento no Cartão *
+                        </Label>
+                        <select
+                          id="externalCardInstallments"
+                          value={externalPaymentInstallments}
+                          onChange={(e) => setExternalPaymentInstallments(Number(e.target.value))}
+                          className="mt-1 w-full h-9 rounded-md border border-emerald-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                        >
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+                            <option key={n} value={n}>
+                              {n}x de {formatCurrency(grandTotal / n)}{" "}
+                              {n === 1 ? "(À vista no crédito)" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <Label htmlFor="externalPaidAtInput" className="text-xs font-semibold text-slate-700">
+                        Data em que foi pago *
+                      </Label>
+                      <Input
+                        id="externalPaidAtInput"
+                        type="date"
+                        required
+                        value={externalPaymentPaidAt}
+                        onChange={(e) => {
+                          setExternalPaymentPaidAt(e.target.value);
+                          setExternalPaymentPaidAtCustom(true);
+                        }}
+                        className="mt-1 h-9 text-xs bg-white border-emerald-200"
+                      />
+                    </div>
+
+                    <div className={externalPaymentMethod === "CREDIT_CARD" ? "" : "md:col-span-2"}>
+                      <Label htmlFor="externalPaymentNotes" className="text-xs font-semibold text-slate-700">
+                        Observação / Comprovante (Opcional)
+                      </Label>
+                      <Input
+                        id="externalPaymentNotes"
+                        placeholder="Ex: Pago no sistema anterior / maquininha da recepção"
+                        maxLength={300}
+                        value={externalPaymentNotes}
+                        onChange={(e) => setExternalPaymentNotes(e.target.value)}
+                        className="mt-1 h-9 text-xs bg-white border-emerald-200"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Bloco Condicional 1: Seletor de Quantidade de Parcelas no Cartão */}
               {billingMethod === "CREDIT_CARD_INSTALLMENTS" && (
@@ -1932,6 +2173,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             </div>
 
             {/* Opção Multiturma: Boleto Unificado */}
+            {!isExternalPayment && (
             <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-200 flex items-start gap-3">
               <input
                 type="checkbox"
@@ -1947,6 +2189,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                 Gera boletos mensais somando a mensalidade de ambas as turmas frequentadas pelo aluno, emitindo uma única cobrança com os valores discriminados para o responsável financeiro.
               </label>
             </div>
+            )}
 
             {/* ============================================================== */}
             {/* PERSONALIZAR COBRANÇAS (PERÍODO DE MESES RESTANTES & DATAS)    */}
@@ -2273,19 +2516,33 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
 
               <div>
                 <p className="text-xs text-slate-500 font-medium">
-                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                  {billingMethod === "EXTERNAL_PAYMENT"
+                    ? "Situação Financeira:"
+                    : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? "Parcela no Cartão:"
                     : billingMethod === "CREDIT_CARD_RECURRENT"
                     ? "Débito Mensal:"
                     : "Boleto Mensal:"}
                 </p>
-                <p className="text-base font-extrabold text-indigo-600">
-                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                <p
+                  className={`text-base font-extrabold ${
+                    billingMethod === "EXTERNAL_PAYMENT" ? "text-emerald-600" : "text-indigo-600"
+                  }`}
+                >
+                  {billingMethod === "EXTERNAL_PAYMENT"
+                    ? "Quitado Externamente"
+                    : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? `${creditCardInstallments}x de ${formatCurrency(grandTotal / creditCardInstallments)}`
                     : formatCurrency(finalCombinedMonthlyInvoice)}
                 </p>
-                <span className="text-[10px] text-indigo-600 font-medium">
-                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                <span
+                  className={`text-[10px] font-medium ${
+                    billingMethod === "EXTERNAL_PAYMENT" ? "text-emerald-700" : "text-indigo-600"
+                  }`}
+                >
+                  {billingMethod === "EXTERNAL_PAYMENT"
+                    ? getExternalPaymentLabel()
+                    : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? "Cartão de Crédito"
                     : billingMethod === "CREDIT_CARD_RECURRENT"
                     ? "Débito Automático Asaas"
@@ -2303,7 +2560,9 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
                   {formatCurrency(grandTotal)}
                 </p>
                 <span className="text-[10px] text-slate-500">
-                  {billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                  {billingMethod === "EXTERNAL_PAYMENT"
+                    ? `${totalContractMonths} mês(es) registrado(s) como pago`
+                    : billingMethod === "CREDIT_CARD_INSTALLMENTS"
                     ? `${creditCardInstallments} parcelas no cartão`
                     : billingMethod === "CREDIT_CARD_RECURRENT"
                     ? `${totalContractMonths} parcelas recorrentes`
@@ -2336,18 +2595,28 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
           </Button>
           <Button
             type="submit"
-            className="gap-2 px-8"
+            className={`gap-2 px-8 ${
+              isExternalPayment ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""
+            }`}
             disabled={isPending}
           >
             {isPending ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Criando Matrícula & Gerando Cobranças...
+                {isExternalPayment
+                  ? "Registrando Matrícula & Criando Conta do Responsável..."
+                  : "Criando Matrícula & Gerando Cobranças..."}
               </>
             ) : (
               <>
-                <UserCheck className="h-4 w-4" />
-                Finalizar Matrícula & Cobrar
+                {isExternalPayment ? (
+                  <CheckCircle2 className="h-4 w-4" />
+                ) : (
+                  <UserCheck className="h-4 w-4" />
+                )}
+                {isExternalPayment
+                  ? "Registrar Matrícula (Pagamento Externo)"
+                  : "Finalizar Matrícula & Cobrar"}
               </>
             )}
           </Button>

@@ -47,10 +47,28 @@ export const createEnrollmentSchema = z
     // Configuração de Faturamento e Gateway Asaas (Conta Call Principal vs Curso Parceiro)
     billingGatewayAccount: z.enum(["CALL", "PARTNER"]).default("CALL"),
     
-    // Forma de Cobrança: Boleto/PIX, Cartão Parcelado ou Cartão Recorrente (Assinatura)
+    // Forma de Cobrança: Boleto/PIX, Cartão Parcelado, Cartão Recorrente ou Pagamento Externo (Transição)
     billingMethod: z
-      .enum(["BOLETO_PIX", "CREDIT_CARD_INSTALLMENTS", "CREDIT_CARD_RECURRENT"])
+      .enum([
+        "BOLETO_PIX",
+        "CREDIT_CARD_INSTALLMENTS",
+        "CREDIT_CARD_RECURRENT",
+        "EXTERNAL_PAYMENT",
+      ])
       .default("BOLETO_PIX"),
+    externalPayment: z
+      .object({
+        method: z
+          .enum(["CREDIT_CARD", "DEBIT_CARD", "PIX", "CASH", "BOLETO", "BANK_TRANSFER"])
+          .default("PIX"),
+        installments: z.coerce.number().int().min(1).max(24).default(1),
+        paidAt: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, "Data do pagamento externo inválida (use AAAA-MM-DD)")
+          .optional(),
+        notes: z.string().max(300).optional(),
+      })
+      .optional(),
     creditCardInstallments: z.coerce.number().int().min(1).max(12).default(1).optional(),
     recurrentInstallments: z.coerce.number().int().min(1).max(24).optional(),
     creditCard: z

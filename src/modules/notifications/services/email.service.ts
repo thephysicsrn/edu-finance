@@ -16,6 +16,8 @@ export interface EnrollmentEmailData {
   monthlyFee?: number;
   dueDay?: number;
   pixCopiaECola?: string;
+  isExternalPayment?: boolean;
+  externalPaymentLabel?: string;
 }
 
 export interface StaffAccessEmailData {
@@ -47,6 +49,8 @@ export class EmailService {
       monthlyFee,
       dueDay,
       pixCopiaECola,
+      isExternalPayment,
+      externalPaymentLabel,
     } = data;
 
     const fullPortalUrl = portalUrl.startsWith("http")
@@ -98,10 +102,14 @@ export class EmailService {
     </div>
     
     <div class="content">
-      <span class="badge">✓ Matrícula Confirmada</span>
+      <span class="badge">${isExternalPayment ? "✓ Matrícula Confirmada • Pagamento Quitado" : "✓ Matrícula Confirmada"}</span>
       <div class="greeting">Olá, ${guardianName}!</div>
       <p style="font-size: 13px; color: #475569; margin: 0 0 16px;">
-        A matrícula do aluno <strong>${studentName}</strong> foi confirmada com sucesso. Abaixo estão os dados cadastrais e as suas credenciais exclusivas para acessar o <strong>Portal do Responsável</strong>, onde você poderá acompanhar o carnê, baixar boletos e pagar via PIX.
+        ${
+          isExternalPayment
+            ? `A matrícula do aluno <strong>${studentName}</strong> foi registrada com sucesso e seu pagamento (${externalPaymentLabel || "Pagamento Externo"}) já consta como <strong>quitado</strong> em nosso sistema. Abaixo estão os dados cadastrais e suas credenciais exclusivas para acessar o <strong>Portal do Responsável</strong> e consultar sua assinatura e histórico.`
+            : `A matrícula do aluno <strong>${studentName}</strong> foi confirmada com sucesso. Abaixo estão os dados cadastrais e as suas credenciais exclusivas para acessar o <strong>Portal do Responsável</strong>, onde você poderá acompanhar o carnê, baixar boletos e pagar via PIX.`
+        }
       </p>
 
       <!-- Dados da Matrícula -->
@@ -124,7 +132,12 @@ export class EmailService {
           <span class="row-value">${className}</span>
         </div>
         ${
-          dueDay
+          isExternalPayment
+            ? `<div class="row">
+                <span class="row-label">Situação Financeira:</span>
+                <span class="row-value" style="color: #047857;">Quitado (${externalPaymentLabel || "Pagamento Externo"})</span>
+              </div>`
+            : dueDay
             ? `<div class="row">
                 <span class="row-label">Vencimento Mensal:</span>
                 <span class="row-value">Todo dia ${dueDay}</span>
@@ -137,7 +150,11 @@ export class EmailService {
       <div class="credentials-box">
         <div class="credentials-title">Seu Acesso ao Portal do Responsável</div>
         <p style="font-size: 12px; color: #3b82f6; margin: 0 0 14px;">
-          Use estes dados para consultar as mensalidades, emitir boletos e pagar com PIX:
+          ${
+            isExternalPayment
+              ? "Use estes dados para acompanhar a matrícula, turmas e comprovantes já quitados:"
+              : "Use estes dados para consultar as mensalidades, emitir boletos e pagar com PIX:"
+          }
         </p>
 
         <div class="cred-item">

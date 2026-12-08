@@ -280,7 +280,29 @@ export async function createEnrollmentAction(
       }
 
       // 3.5. Criação do(s) Registro(s) de Matrícula (Suporte a múltiplos cursos)
-      const hasEnrollmentFee = data.enrollmentFee > 0;
+      const isExternalPayment = data.billingMethod === "EXTERNAL_PAYMENT";
+      const externalMethodMap: Record<string, string> = {
+        CREDIT_CARD: "Cartão de Crédito",
+        DEBIT_CARD: "Cartão de Débito (À Vista)",
+        PIX: "PIX (À Vista)",
+        CASH: "Dinheiro (À Vista)",
+        BOLETO: "Boleto Externo",
+        BANK_TRANSFER: "Transferência Bancária",
+      };
+      const externalMethod = data.externalPayment?.method || "PIX";
+      const externalInstallments =
+        externalMethod === "CREDIT_CARD"
+          ? Math.max(1, data.externalPayment?.installments || 1)
+          : 1;
+      const externalMethodLabel =
+        externalMethod === "CREDIT_CARD"
+          ? externalInstallments > 1
+            ? `Cartão de Crédito (${externalInstallments}x)`
+            : "Cartão de Crédito (À Vista)"
+          : externalMethodMap[externalMethod] || "À Vista";
+      const externalPaymentFullLabel = `Pagamento Externo — ${externalMethodLabel}`;
+
+      const hasEnrollmentFee = !isExternalPayment && data.enrollmentFee > 0;
       const materialFee = data.materialFee || 0;
       const materialInstallments = data.materialInstallments || 1;
       const materialPaymentMode = data.materialPaymentMode || "INSTALLMENT_WITH_TUITION";
@@ -290,6 +312,12 @@ export async function createEnrollmentAction(
         ? new Date(`${data.enrollmentDate}T12:00:00-03:00`)
         : new Date();
       const enrollmentDateStr = data.enrollmentDate || new Date().toISOString().split("T")[0];
+      const externalPaidAtStr = data.externalPayment?.paidAt || enrollmentDateStr;
+      const externalPaidAtDate = new Date(`${externalPaidAtStr}T12:00:00-03:00`);
+      const externalPaidAtBr = externalPaidAtStr.split("-").reverse().join("/");
+      const externalNotesSuffix = data.externalPayment?.notes?.trim()
+        ? ` | Obs.: ${data.externalPayment.notes.trim()}`
+        : "";
 
       const createdEnrollmentRecords = [];
       for (let idx = 0; idx < resolvedClasses.length; idx++) {
@@ -415,10 +443,10 @@ export async function createEnrollmentAction(
       // - Se "AT_SCHOOL_CASH": pago à vista diretamente no cursinho (registrado como pago no balcão, sem boleto Asaas)
       // - Se "SEPARATE_AT_ENROLLMENT": gera cobrança avulsa no Asaas
       if (materialPaymentMode === "AT_SCHOOL_CASH" && materialFee > 0) {
-        const receivedDateStr = data.materialPaidAt || enrollmentDateStr;
-        const receivedPaidAt = data.materialPaidAt
-          ? new Date(`${data.materialPaidAt}T12:00:00-03:00`)
-          : officialEnrollmentDate;
+        const receivedDateStr = isExternalPayment
+          ? data.materialPaidAt || externalPaidAtStr
+          : data.materialPaidAt || enrollmentDateStr;
+        const receivedPaidAt = new Date(`${receivedDateStr}T12:00:00-03:00`);
         const [paidMatInvoice] = await tx
           .insert(invoices)
           .values({
@@ -434,8 +462,10 @@ export async function createEnrollmentAction(
             materialAmount: materialFee.toFixed(2),
             dueDate: receivedDateStr,
             status: "PAID",
-            gateway: "SCHOOL_DESK",
-            notes: `Taxa de Material Didático - Pago à vista no cursinho em ${receivedDateStr.split("-").reverse().join("/")} (${classNamesDesc})`,
+            gateway: isExternalPayment ? "EXTERNAL_PAYMENT" : "SCHOOL_DESK",
+            notes: isExternalPayment
+              ? `Taxa de Material Didático — ${externalPaymentFullLabel} em ${receivedDateStr.split("-").reverse().join("/")} (${classNamesDesc})${externalNotesSuffix}`
+              : `Taxa de Material Didático - Pago à vista no cursinho em ${receivedDateStr.split("-").reverse().join("/")} (${classNamesDesc})`,
           })
           .returning();
 
@@ -447,11 +477,15 @@ export async function createEnrollmentAction(
           discountGiven: "0.00",
           totalReceived: materialFee.toFixed(2),
           paidAt: receivedPaidAt,
-          paymentMethod: "CASH",
-          source: "SCHOOL_DESK",
+          paymentMethod: isExternalPayment ? externalMethod : "CASH",
+          cardInstallments: isExternalPayment ? externalInstallments : 1,
+          source: isExternalPayment ? "EXTERNAL_PAYMENT" : "SCHOOL_DESK",
+          transactionReference: isExternalPayment
+            ? `EXT_MAT_${enrollmentNumber}`
+            : undefined,
           receivedBy: session?.user?.id || null,
         });
-      } else if (materialPaymentMode === "SEPARATE_AT_ENROLLMENT" && materialFee > 0) {
+      } else if (!isExternalPayment && materialPaymentMode === "SEPARATE_AT_ENROLLMENT" && materialFee > 0) {
         const todayStr = new Date().toISOString().split("T")[0];
         const [matInvoice] = await tx
           .insert(invoices)
@@ -551,12 +585,97 @@ export async function createEnrollmentAction(
       const [startYear, startMonth] = data.firstInstallmentDate.split("-").map(Number);
       const todayStr = new Date().toISOString().split("T")[0];
       const invoiceRecords = [];
+      const externalPaymentRecords: Array<{
+        invoiceId: string;
+        amountPaid: string;
+        penaltyAmount: string;
+        interestAmount: string;
+        discountGiven: string;
+        totalReceived: string;
+        paidAt: Date;
+        paymentMethod: "CREDIT_CARD" | "DEBIT_CARD" | "PIX" | "CASH" | "BOLETO" | "BANK_TRANSFER";
+        cardInstallments: number;
+        transactionReference: string;
+        source: string;
+        receivedBy: string | null;
+      }> = [];
 
       // =========================================================================
-      // CASO 1: CARTÃO DE CRÉDITO - RECORRÊNCIA MENSAL (ASSINATURA ASAAS)
-      // Todo mês é debitado automaticamente o valor da mensalidade no cartão cadastrado
+      // CASO 0: PAGAMENTO EXTERNO (TRANSIÇÃO / MIGRAÇÃO FORA DA PLATAFORMA)
+      // Registra matrícula, conta do responsável e parcelas já quitadas sem chamar Asaas
       // =========================================================================
-      if (data.billingMethod === "CREDIT_CARD_RECURRENT" && data.creditCard) {
+      if (isExternalPayment) {
+        for (let i = 0; i < totalInstallments; i++) {
+          let dueDateString = customSchedule?.[i]?.dueDate;
+          if (!dueDateString) {
+            const targetDate = new Date(startYear, startMonth - 1 + i, 1);
+            const year = targetDate.getFullYear();
+            const month = targetDate.getMonth() + 1;
+            const dueDayFormatted = String(data.dueDay).padStart(2, "0");
+            const monthFormatted = String(month).padStart(2, "0");
+            dueDateString = `${year}-${monthFormatted}-${dueDayFormatted}`;
+          }
+
+          const monthlyMaterialRate = getMaterialRateForIndex(i);
+          const rowBaseMonthlyPrice =
+            customSchedule?.[i]?.nominalAmount !== undefined
+              ? Number(customSchedule[i].nominalAmount)
+              : totalBaseMonthlyPrice;
+          const rowDiscountAmount = Math.min(discountAmount, rowBaseMonthlyPrice);
+          const rowFinalMonthlyTuition = Number(
+            (rowBaseMonthlyPrice - rowDiscountAmount).toFixed(2)
+          );
+          const nominalInstallmentTotal = Number(
+            (rowBaseMonthlyPrice + monthlyMaterialRate).toFixed(2)
+          );
+          const finalInstallmentTotal = Number(
+            (rowFinalMonthlyTuition + monthlyMaterialRate).toFixed(2)
+          );
+
+          const invoiceId = crypto.randomUUID();
+
+          invoiceRecords.push({
+            id: invoiceId,
+            enrollmentId: newEnrollment.id,
+            studentId,
+            invoiceType: "TUITION" as const,
+            installmentNumber: i + 1,
+            totalInstallments,
+            amount: nominalInstallmentTotal.toFixed(2),
+            discountAmount: rowDiscountAmount.toFixed(2),
+            finalAmount: finalInstallmentTotal.toFixed(2),
+            tuitionAmount: rowFinalMonthlyTuition.toFixed(2),
+            materialAmount: monthlyMaterialRate.toFixed(2),
+            isUnified: false,
+            unifiedDetails: null,
+            dueDate: dueDateString,
+            status: "PAID" as const,
+            gateway: "EXTERNAL_PAYMENT",
+            gatewayInvoiceId: null,
+            gatewayPaymentUrl: null,
+            pixCopiaECola: null,
+            pixQrCodeUrl: null,
+            barcode: null,
+            notes: `${externalPaymentFullLabel} — Quitado em ${externalPaidAtBr} (${courseNamesDesc})${externalNotesSuffix}`,
+            lastSyncedAt: new Date(),
+          });
+
+          externalPaymentRecords.push({
+            invoiceId,
+            amountPaid: finalInstallmentTotal.toFixed(2),
+            penaltyAmount: "0.00",
+            interestAmount: "0.00",
+            discountGiven: rowDiscountAmount.toFixed(2),
+            totalReceived: finalInstallmentTotal.toFixed(2),
+            paidAt: externalPaidAtDate,
+            paymentMethod: externalMethod,
+            cardInstallments: externalInstallments,
+            transactionReference: `EXT_${enrollmentNumber}_${i + 1}`,
+            source: "EXTERNAL_PAYMENT",
+            receivedBy: session?.user?.id || null,
+          });
+        }
+      } else if (data.billingMethod === "CREDIT_CARD_RECURRENT" && data.creditCard) {
         const recurrentCount = customSchedule
           ? customSchedule.length
           : Math.max(1, data.recurrentInstallments || totalInstallments);
@@ -910,6 +1029,11 @@ export async function createEnrollmentAction(
         await tx.insert(invoices).values(invoiceRecords);
       }
 
+      // Inserção em lote dos pagamentos já quitados externamente (modo transição)
+      if (externalPaymentRecords.length > 0) {
+        await tx.insert(payments).values(externalPaymentRecords);
+      }
+
       return {
         enrollmentId: newEnrollment.id,
         enrollmentNumber,
@@ -917,6 +1041,8 @@ export async function createEnrollmentAction(
         totalInstallments,
         courseName: courseNamesDesc,
         className: classNamesDesc,
+        isExternalPayment,
+        externalPaymentFullLabel,
         allEnrollments: createdEnrollmentRecords.map((r) => ({
           id: r.enrollment.id,
           number: r.enrollmentNumber,
@@ -943,6 +1069,8 @@ export async function createEnrollmentAction(
         enrollmentFee: data.enrollmentFee,
         dueDay: data.dueDay,
         pixCopiaECola: result.enrollmentFeeCharge?.pixCopiaECola,
+        isExternalPayment: result.isExternalPayment,
+        externalPaymentLabel: result.externalPaymentFullLabel,
       });
       emailDispatched = emailResult.success;
     } catch (emailErr) {
@@ -954,6 +1082,8 @@ export async function createEnrollmentAction(
     revalidatePath("/academic/classes");
     revalidatePath("/financial/invoices");
     revalidatePath("/financial/defaulters");
+    revalidatePath("/financial/cashflow");
+    revalidatePath("/portal-do-responsavel");
     revalidatePath("/");
 
     return {
@@ -967,7 +1097,9 @@ export async function createEnrollmentAction(
       emailDispatched,
       guardianAccess: result.guardianAccess,
       enrollmentFeeCharge: result.enrollmentFeeCharge,
-      message: `Matrícula ${result.enrollmentNumber} gerada com sucesso! (${result.className}). E-mail de confirmação e credenciais de acesso ao portal dos boletos enviados para ${data.guardian.email}.`,
+      message: result.isExternalPayment
+        ? `Matrícula ${result.enrollmentNumber} registrada com ${result.externalPaymentFullLabel} (sem cobrança no Asaas). Conta do responsável criada como quitada e credenciais enviadas para ${data.guardian.email}.`
+        : `Matrícula ${result.enrollmentNumber} gerada com sucesso! (${result.className}). E-mail de confirmação e credenciais de acesso ao portal dos boletos enviados para ${data.guardian.email}.`,
     };
   } catch (error: any) {
     console.error("[createEnrollmentAction Exception]:", error);

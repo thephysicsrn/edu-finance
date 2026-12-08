@@ -497,6 +497,15 @@ export function InvoicesTable({ initialInvoices }: InvoicesTableProps) {
                         Multiturma Unificado
                       </Badge>
                     )}
+                    {inv.gateway === "EXTERNAL_PAYMENT" && (
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] py-0 px-1.5 bg-emerald-50 text-emerald-800 border-emerald-200 font-medium"
+                        title={inv.notes || "Pagamento registrado externamente (fora da plataforma)"}
+                      >
+                        Pagamento Externo
+                      </Badge>
+                    )}
                     {inv.gatewayInvoiceId && (
                       <Badge
                         variant="outline"

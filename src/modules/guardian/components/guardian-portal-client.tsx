@@ -64,6 +64,10 @@ export interface GuardianInvoice {
   unifiedDetails?: string | null;
   dueDate: string;
   status: "PENDING" | "PAID" | "OVERDUE" | "CANCELLED";
+  gateway?: string | null;
+  paymentMethod?: string | null;
+  cardInstallments?: number | null;
+  paidAt?: string | null;
   pixCopiaECola?: string | null;
   pixQrCodeUrl?: string | null;
   barcode?: string | null;
@@ -136,6 +140,31 @@ export function GuardianPortalClient({
   const nextInvoice = [...pendingInvoices].sort((a, b) =>
     a.dueDate.localeCompare(b.dueDate)
   )[0];
+
+  const externalPaidInvoices = paidInvoices.filter((i) => i.gateway === "EXTERNAL_PAYMENT");
+  const primaryExternalInvoice = externalPaidInvoices[0];
+
+  function formatPaymentMethodLabel(method?: string | null, installments?: number | null) {
+    if (!method) return "Pagamento Externo";
+    switch (method) {
+      case "CREDIT_CARD":
+        return installments && installments > 1
+          ? `Cartão de Crédito (${installments}x)`
+          : "Cartão de Crédito (À Vista)";
+      case "DEBIT_CARD":
+        return "Cartão de Débito (À Vista)";
+      case "PIX":
+        return "PIX (À Vista)";
+      case "CASH":
+        return "Dinheiro (À Vista)";
+      case "BOLETO":
+        return "Boleto Externo";
+      case "BANK_TRANSFER":
+        return "Transferência Bancária";
+      default:
+        return method;
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -226,21 +255,46 @@ export function GuardianPortalClient({
 
       {/* Destaque: Próxima Mensalidade a Vencer & Cards de Resumo */}
       <div className="grid gap-4 md:grid-cols-3">
-        {/* Card Destaque: Próxima Fatura */}
-        <div className="md:col-span-2 rounded-2xl bg-gradient-to-br from-indigo-50 via-white to-blue-50/50 border-2 border-indigo-200 p-5 shadow-sm space-y-4">
+        {/* Card Destaque: Próxima Fatura ou Assinatura Quitada */}
+        <div
+          className={`md:col-span-2 rounded-2xl border-2 p-5 shadow-sm space-y-4 ${
+            !nextInvoice && paidInvoices.length > 0
+              ? "bg-gradient-to-br from-emerald-50 via-white to-teal-50/50 border-emerald-300"
+              : "bg-gradient-to-br from-indigo-50 via-white to-blue-50/50 border-indigo-200"
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-indigo-700 font-bold text-sm">
-              <Clock className="h-4 w-4" />
-              <span>Próxima Mensalidade a Vencer</span>
+            <div
+              className={`flex items-center gap-2 font-bold text-sm ${
+                !nextInvoice && paidInvoices.length > 0
+                  ? "text-emerald-800"
+                  : "text-indigo-700"
+              }`}
+            >
+              {!nextInvoice && paidInvoices.length > 0 ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <span>Assinatura & Mensalidades Quitadas</span>
+                </>
+              ) : (
+                <>
+                  <Clock className="h-4 w-4" />
+                  <span>Próxima Mensalidade a Vencer</span>
+                </>
+              )}
             </div>
-            {nextInvoice && (
+            {nextInvoice ? (
               <Badge
                 variant={nextInvoice.status === "OVERDUE" ? "destructive" : "warning"}
                 className="font-semibold"
               >
                 {nextInvoice.status === "OVERDUE" ? "Em Atraso" : "A Vencer"}
               </Badge>
-            )}
+            ) : paidInvoices.length > 0 ? (
+              <Badge variant="success" className="font-semibold">
+                Assinatura Paga • Em Dia
+              </Badge>
+            ) : null}
           </div>
 
           {nextInvoice ? (
@@ -291,10 +345,40 @@ export function GuardianPortalClient({
                 </Button>
               </div>
             </div>
+          ) : primaryExternalInvoice ? (
+            <div className="p-4 rounded-xl bg-white/90 border border-emerald-200 space-y-2.5">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-full bg-emerald-100 text-emerald-700 flex-shrink-0">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="font-bold text-sm text-emerald-950">
+                    Pagamento confirmado! Sua matrícula e assinatura já constam como quitadas.
+                  </p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Não há nenhuma cobrança pendente para o seu cadastro. O pagamento foi registrado externamente e validado pela secretaria.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-emerald-100 text-xs">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Forma: {formatPaymentMethodLabel(primaryExternalInvoice.paymentMethod, primaryExternalInvoice.cardInstallments)}
+                </span>
+                {primaryExternalInvoice.paidAt && (
+                  <span className="text-slate-600">
+                    Pago em: <strong className="text-slate-800">{formatDate(primaryExternalInvoice.paidAt)}</strong>
+                  </span>
+                )}
+                <span className="text-slate-600">
+                  Total quitado: <strong className="text-emerald-700">{formatCurrency(totalPaidAmount)}</strong>
+                </span>
+              </div>
+            </div>
           ) : (
             <div className="p-6 text-center text-emerald-700 font-medium text-sm flex items-center justify-center gap-2">
               <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              Parabéns! Todas as mensalidades estão em dia.
+              Parabéns! Todas as mensalidades estão quitadas e em dia.
             </div>
           )}
         </div>
@@ -408,16 +492,25 @@ export function GuardianPortalClient({
                             <p className="font-bold text-slate-900 text-xs sm:text-sm">
                               {inv.invoiceType === "ENROLLMENT_FEE" || inv.installmentNumber === 0
                                 ? "Taxa de Matrícula"
+                                : inv.invoiceType === "MATERIAL"
+                                ? "Material Didático"
                                 : `Mensalidade ${inv.installmentNumber}/${inv.totalInstallments}`}
                             </p>
                             <p className="text-xs text-slate-500 font-medium">
                               {inv.studentName} {inv.className ? `— ${inv.className}` : ""}
                             </p>
-                            {inv.isUnified && (
-                              <Badge variant="outline" className="text-[10px] bg-blue-50 text-indigo-700 border-indigo-200">
-                                Multiturma Unificado
-                              </Badge>
-                            )}
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              {inv.isUnified && (
+                                <Badge variant="outline" className="text-[10px] bg-blue-50 text-indigo-700 border-indigo-200">
+                                  Multiturma Unificado
+                                </Badge>
+                              )}
+                              {inv.gateway === "EXTERNAL_PAYMENT" && (
+                                <Badge variant="outline" className="text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
+                                  Pago Externamente • {formatPaymentMethodLabel(inv.paymentMethod, inv.cardInstallments)}
+                                </Badge>
+                              )}
+                            </div>
                           </div>
                         </TableCell>
 
@@ -506,7 +599,14 @@ export function GuardianPortalClient({
                                 size="sm"
                                 variant="outline"
                                 onClick={() => {
-                                  alert("Comprovante de Pagamento autenticado digitalmente. Recibo disponível para consulta contábil.");
+                                  const details = inv.notes
+                                    ? `\n\nDetalhes: ${inv.notes}`
+                                    : "";
+                                  alert(
+                                    `Comprovante de Pagamento confirmado (${formatCurrency(
+                                      Number(inv.finalAmount)
+                                    )}).${details}`
+                                  );
                                 }}
                                 className="h-8 text-xs gap-1 text-emerald-700 border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100"
                               >

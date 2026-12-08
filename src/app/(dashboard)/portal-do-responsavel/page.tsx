@@ -91,6 +91,7 @@ export default async function GuardianPortalPage() {
           orderBy: [desc(invoices.dueDate)],
           with: {
             student: true,
+            payments: true,
             enrollment: {
               with: {
                 class: true,
@@ -104,28 +105,35 @@ export default async function GuardianPortalPage() {
           studentIds.includes(inv.studentId)
         );
 
-        invoicesData = guardianInvoices.map((inv) => ({
-          id: inv.id,
-          enrollmentId: inv.enrollmentId,
-          installmentNumber: inv.installmentNumber,
-          totalInstallments: inv.totalInstallments,
-          invoiceType: inv.invoiceType,
-          amount: inv.amount,
-          discountAmount: inv.discountAmount,
-          finalAmount: inv.finalAmount,
-          tuitionAmount: inv.tuitionAmount,
-          materialAmount: inv.materialAmount,
-          isUnified: inv.isUnified,
-          unifiedDetails: inv.unifiedDetails,
-          dueDate: inv.dueDate,
-          status: inv.status,
-          pixCopiaECola: inv.pixCopiaECola,
-          pixQrCodeUrl: inv.pixQrCodeUrl,
-          barcode: inv.barcode,
-          notes: inv.notes,
-          studentName: inv.student?.fullName,
-          className: inv.enrollment?.class?.name,
-        }));
+        invoicesData = guardianInvoices.map((inv) => {
+          const latestPayment = inv.payments?.[0];
+          return {
+            id: inv.id,
+            enrollmentId: inv.enrollmentId,
+            installmentNumber: inv.installmentNumber,
+            totalInstallments: inv.totalInstallments,
+            invoiceType: inv.invoiceType,
+            amount: inv.amount,
+            discountAmount: inv.discountAmount,
+            finalAmount: inv.finalAmount,
+            tuitionAmount: inv.tuitionAmount,
+            materialAmount: inv.materialAmount,
+            isUnified: inv.isUnified,
+            unifiedDetails: inv.unifiedDetails,
+            dueDate: inv.dueDate,
+            status: inv.status,
+            gateway: inv.gateway,
+            paymentMethod: latestPayment?.paymentMethod || null,
+            cardInstallments: latestPayment?.cardInstallments || null,
+            paidAt: latestPayment?.paidAt ? latestPayment.paidAt.toISOString() : null,
+            pixCopiaECola: inv.pixCopiaECola,
+            pixQrCodeUrl: inv.pixQrCodeUrl,
+            barcode: inv.barcode,
+            notes: inv.notes,
+            studentName: inv.student?.fullName,
+            className: inv.enrollment?.class?.name,
+          };
+        });
       }
     }
   } catch (error) {
