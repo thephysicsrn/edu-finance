@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createEnrollmentAction } from "../actions/enrollment.actions";
@@ -60,7 +60,10 @@ interface EnrollmentFormProps {
 
 export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement>(null);
+  const submittingRef = useRef(false);
   const [isPending, setIsPending] = useState(false);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [copiedPix, setCopiedPix] = useState(false);
   const [simulatingPayment, setSimulatingPayment] = useState(false);
@@ -511,8 +514,33 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
     return clean.replace(/(\d{4})/g, "$1 ").trim();
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  // Bloqueia envio acidental do formulário ao pressionar Enter em qualquer campo
+  function handleFormKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
+    if (e.key === "Enter") {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "SELECT") {
+        e.preventDefault();
+      }
+    }
+  }
+
+  // Abre modal de confirmação somente após clique explícito no botão de finalizar e validação dos campos
+  function handleRequestSubmit() {
+    if (isPending || submittingRef.current) return;
+    setFeedback(null);
+
+    if (formRef.current && !formRef.current.reportValidity()) {
+      return;
+    }
+
+    setShowConfirmModal(true);
+  }
+
+  async function executeSubmit() {
+    if (isPending || submittingRef.current) return;
+    submittingRef.current = true;
+    setShowConfirmModal(false);
     setFeedback(null);
     setIsPending(true);
 
@@ -731,6 +759,7 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
         text: err?.message || "Erro de conexão ao enviar a matrícula.",
       });
     } finally {
+      submittingRef.current = false;
       setIsPending(false);
     }
   }
@@ -824,7 +853,12 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="space-y-8">
+      <form
+        ref={formRef}
+        onSubmit={(e) => e.preventDefault()}
+        onKeyDown={handleFormKeyDown}
+        className="space-y-8"
+      >
         {feedback && (
           <div
             className={`p-4 rounded-xl flex items-center justify-between gap-3 ${
@@ -2594,7 +2628,8 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
             Cancelar
           </Button>
           <Button
-            type="submit"
+            type="button"
+            onClick={handleRequestSubmit}
             className={`gap-2 px-8 ${
               isExternalPayment ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""
             }`}
@@ -2622,6 +2657,97 @@ export function EnrollmentForm({ availableClasses }: EnrollmentFormProps) {
           </Button>
         </div>
       </form>
+
+      {/* MODAL DE CONFIRMAÇÃO ANTES DE FINALIZAR MATRÍCULA */}
+      {showConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 space-y-5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-slate-900">
+                <ShieldCheck className="h-5 w-5 text-indigo-600" />
+                <h3 className="text-lg font-bold">Confirmar Finalização da Matrícula</h3>
+              </div>
+              <p className="text-xs text-slate-500">
+                Revise os principais dados abaixo antes de gravar a matrícula no sistema.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500">Aluno:</span>
+                <strong className="text-slate-900 text-right">{student.fullName}</strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500">Responsável:</span>
+                <strong className="text-slate-900 text-right">
+                  {isSelfResponsible ? `${student.fullName} (Próprio Aluno)` : guardian.fullName}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500">Turma(s):</span>
+                <strong className="text-slate-900 text-right">
+                  {selectedClassesList
+                    .map((item) => availableClasses.find((c) => c.id === item.classId)?.name)
+                    .filter(Boolean)
+                    .join(" + ")}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3 pt-2 border-t border-slate-200">
+                <span className="text-slate-500">Modalidade:</span>
+                <strong
+                  className={
+                    isExternalPayment ? "text-emerald-700 text-right" : "text-indigo-700 text-right"
+                  }
+                >
+                  {isExternalPayment
+                    ? `Pagamento Externo — ${getExternalPaymentLabel()} (Sem cobrança Asaas)`
+                    : billingMethod === "CREDIT_CARD_INSTALLMENTS"
+                    ? `Cartão de Crédito (${creditCardInstallments}x)`
+                    : billingMethod === "CREDIT_CARD_RECURRENT"
+                    ? `Cartão Recorrente (${totalContractMonths}x)`
+                    : `Carnê Boleto & PIX (${totalContractMonths}x)`}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500">Total do Contrato:</span>
+                <strong className="text-slate-900 text-sm">{formatCurrency(grandTotal)}</strong>
+              </div>
+              {materialFee > 0 && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500">Taxa de Material:</span>
+                  <span className="font-semibold text-amber-800">
+                    {formatCurrency(materialFee)} ({isMaterialDiluted ? "diluído" : "à vista"})
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowConfirmModal(false)}
+                disabled={isPending}
+              >
+                Voltar e Revisar
+              </Button>
+              <Button
+                type="button"
+                onClick={executeSubmit}
+                disabled={isPending}
+                className={`gap-2 ${
+                  isExternalPayment ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {isExternalPayment
+                  ? "Confirmar Registro Externo"
+                  : "Sim, Confirmar e Finalizar"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL MULTI-CANAL (PIX OU MAQUININHA SMARTPOS) */}
       {feeChargeModal && (
