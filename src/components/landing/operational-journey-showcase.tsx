@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import Link from "next/link";
 import {
   UserPlus,
   Receipt,
@@ -9,13 +8,7 @@ import {
   TrendingUp,
   CheckCircle2,
   ArrowRight,
-  Sparkles,
   Zap,
-  Clock,
-  ShieldCheck,
-  CreditCard,
-  QrCode,
-  FileCheck,
 } from "lucide-react";
 
 interface JourneyStep {
@@ -42,8 +35,6 @@ interface JourneyStep {
     }[];
     footerNote: string;
   };
-  ctaLabel: string;
-  destinationHref: string;
 }
 
 const STEPS: JourneyStep[] = [
@@ -89,8 +80,6 @@ const STEPS: JourneyStep[] = [
       ],
       footerNote: "Carnê PDF e termo de aceite despachados no WhatsApp do responsável automaticamente.",
     },
-    ctaLabel: "Acessar Demonstração (Secretaria)",
-    destinationHref: "/login?role=secretary",
   },
   {
     id: 2,
@@ -134,8 +123,6 @@ const STEPS: JourneyStep[] = [
       ],
       footerNote: "Zero arquivos de remessa ou retorno manual (.REM/.RET). O banco notifica e o sistema dá baixa sozinho.",
     },
-    ctaLabel: "Acessar Demonstração (Cobrança)",
-    destinationHref: "/login?role=secretary",
   },
   {
     id: 3,
@@ -179,8 +166,6 @@ const STEPS: JourneyStep[] = [
       ],
       footerNote: "Ambiente 100% focado no aprendizado. Professores nunca têm acesso a mensalidades ou contratos.",
     },
-    ctaLabel: "Acessar Demonstração (Professor)",
-    destinationHref: "/login?role=teacher",
   },
   {
     id: 4,
@@ -224,8 +209,6 @@ const STEPS: JourneyStep[] = [
       ],
       footerNote: "Auditoria contábil completa: saiba exatamente quanto vai entrar no caixa em cada dia do mês.",
     },
-    ctaLabel: "Acessar Demonstração (Diretoria)",
-    destinationHref: "/login?role=admin",
   },
 ];
 
@@ -359,19 +342,6 @@ export function OperationalJourneyShowcase() {
                   </span>
                 </div>
               ))}
-            </div>
-
-            {/* CTA Contextual para Testar a Etapa */}
-            <div className="pt-2">
-              <Link href={activeStep.destinationHref}>
-                <button
-                  type="button"
-                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#0052ff] hover:bg-[#0041cc] active:bg-[#0037b3] text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-blue-500/20 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0052ff] focus-visible:ring-offset-2"
-                >
-                  <span>{activeStep.ctaLabel}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </Link>
             </div>
           </div>
 

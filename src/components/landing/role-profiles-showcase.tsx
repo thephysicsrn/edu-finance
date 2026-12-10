@@ -1,10 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import Link from "next/link";
 import {
   CheckCircle2,
-  ArrowRight,
   ShieldCheck,
   Headphones,
   GraduationCap,
@@ -27,8 +25,6 @@ interface RoleCardData {
     subtext: string;
   };
   features: string[];
-  ctaLabel: string;
-  href: string;
 }
 
 const ROLES: RoleCardData[] = [
@@ -53,8 +49,6 @@ const ROLES: RoleCardData[] = [
       "Gestão Completa de Turmas e Cursos",
       "Auditoria de Recebíveis e Extrato Bancário",
     ],
-    ctaLabel: "Acessar Demonstração (Admin)",
-    href: "/login?role=admin",
   },
   {
     id: "secretaria",
@@ -77,8 +71,6 @@ const ROLES: RoleCardData[] = [
       "WhatsApp direto com pais em atraso",
       "Controle de Vagas por Sala e Turno",
     ],
-    ctaLabel: "Acessar Demonstração (Secretaria)",
-    href: "/login?role=secretary",
   },
   {
     id: "professor",
@@ -101,8 +93,6 @@ const ROLES: RoleCardData[] = [
       "Zero burocracia ou dados de faturas",
       "Diário de Conteúdo e Frequência Ágil",
     ],
-    ctaLabel: "Acessar Demonstração (Professor)",
-    href: "/login?role=teacher",
   },
 ];
 
@@ -275,24 +265,6 @@ export function RoleProfilesShowcase() {
                     </p>
                   ))}
                 </div>
-              </div>
-
-              {/* Botão de Ação Direta para o Papel */}
-              <div className="mt-6 pt-4 border-t border-slate-100">
-                <Link href={role.href} className="block">
-                  <button
-                    type="button"
-                    className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0052ff] focus-visible:ring-offset-2 ${
-                      isActive
-                        ? "text-white shadow-md hover:brightness-110 active:scale-98"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-900"
-                    }`}
-                    style={isActive ? { backgroundColor: role.themeColor } : {}}
-                  >
-                    <span>{role.ctaLabel}</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </Link>
               </div>
             </div>
           );
