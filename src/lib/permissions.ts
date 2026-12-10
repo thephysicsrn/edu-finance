@@ -39,6 +39,11 @@ export function canManagePayments(role: UserRole): boolean {
   return role === "ADMIN" || role === "SECRETARY";
 }
 
+export function canEditContractFinancials(role?: string | null): boolean {
+  if (!role) return false;
+  return role === "ADMIN";
+}
+
 export function canRecordAttendance(role: UserRole): boolean {
   return role === "ADMIN" || role === "SECRETARY" || role === "TEACHER";
 }

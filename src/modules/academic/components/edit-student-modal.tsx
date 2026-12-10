@@ -13,7 +13,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import { UserCheck, X, Loader2, Save, User, ShieldCheck } from "lucide-react";
+import { UserCheck, X, Loader2, Save, User, ShieldCheck, DollarSign } from "lucide-react";
 
 export interface StudentEditData {
   id: string;
@@ -45,6 +45,8 @@ interface EditStudentModalProps {
   isOpen: boolean;
   onClose: () => void;
   student: StudentEditData;
+  canEditFinancials?: boolean;
+  onOpenFinancialEdit?: () => void;
   onSuccess?: () => void;
 }
 
@@ -52,6 +54,8 @@ export function EditStudentModal({
   isOpen,
   onClose,
   student,
+  canEditFinancials = false,
+  onOpenFinancialEdit,
   onSuccess,
 }: EditStudentModalProps) {
   const router = useRouter();
@@ -379,6 +383,30 @@ export function EditStudentModal({
                     className="mt-1 h-9 text-xs"
                   />
                 </div>
+              </div>
+            )}
+
+            {/* ATALHO ADMINISTRATIVO: ALTERAR VALORES FINANCEIROS DO CONTRATO (NUNCA EXIBIDO PARA SECRETARIA) */}
+            {canEditFinancials && onOpenFinancialEdit && student.enrollments && student.enrollments.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-xs text-emerald-950 flex items-center gap-1.5">
+                    <DollarSign className="h-4 w-4 text-emerald-600" />
+                    Valores Financeiros do Contrato (Asaas)
+                  </p>
+                  <p className="text-[11px] text-emerald-800/80">
+                    Altere mensalidade, desconto de pontualidade e vencimento das faturas em aberto sincronizando automaticamente com o Asaas.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={onOpenFinancialEdit}
+                  className="text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                >
+                  <DollarSign className="h-3.5 w-3.5" />
+                  Alterar Mensalidade / Desconto
+                </Button>
               </div>
             )}
 

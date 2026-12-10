@@ -462,5 +462,103 @@ export class AsaasService {
       account
     );
   }
+
+  /**
+   * 9. Atualiza valor, vencimento e/ou desconto de uma cobrança existente no Asaas (PUT /v3/payments/{id})
+   */
+  static async updatePayment(
+    paymentId: string,
+    input: {
+      billingType?: AsaasBillingType;
+      value: number;
+      dueDate: string;
+      description?: string;
+      fine?: { value: number };
+      interest?: { value: number };
+      discount?: {
+        value: number;
+        dueDateLimitDays: number;
+        type: "PERCENTAGE" | "FIXED";
+      };
+    },
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasPaymentResponse> {
+    const payload: Record<string, unknown> = {
+      value: Number(input.value.toFixed(2)),
+      dueDate: input.dueDate,
+      fine: input.fine || { value: 2.0 },
+      interest: input.interest || { value: 1.0 },
+    };
+
+    if (input.billingType) {
+      payload.billingType = input.billingType;
+    }
+    if (input.description) {
+      payload.description = input.description;
+    }
+    if (input.discount) {
+      payload.discount = {
+        value: Number(input.discount.value.toFixed(2)),
+        dueDateLimitDays: input.discount.dueDateLimitDays,
+        type: input.discount.type,
+      };
+    }
+
+    return await this.request<AsaasPaymentResponse>(
+      `/payments/${paymentId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+      account
+    );
+  }
+
+  /**
+   * 10. Atualiza valor e/ou desconto de uma assinatura recorrente no Asaas (PUT /v3/subscriptions/{id})
+   */
+  static async updateSubscription(
+    subscriptionId: string,
+    input: {
+      value: number;
+      nextDueDate?: string;
+      description?: string;
+      updatePendingPayments?: boolean;
+      discount?: {
+        value: number;
+        dueDateLimitDays: number;
+        type: "PERCENTAGE" | "FIXED";
+      };
+    },
+    account: AsaasAccount = "CALL"
+  ): Promise<AsaasSubscriptionResponse> {
+    const payload: Record<string, unknown> = {
+      value: Number(input.value.toFixed(2)),
+      updatePendingPayments: input.updatePendingPayments ?? true,
+    };
+
+    if (input.nextDueDate) {
+      payload.nextDueDate = input.nextDueDate;
+    }
+    if (input.description) {
+      payload.description = input.description;
+    }
+    if (input.discount) {
+      payload.discount = {
+        value: Number(input.discount.value.toFixed(2)),
+        dueDateLimitDays: input.discount.dueDateLimitDays,
+        type: input.discount.type,
+      };
+    }
+
+    return await this.request<AsaasSubscriptionResponse>(
+      `/subscriptions/${subscriptionId}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+      account
+    );
+  }
 }
 

@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { canEditContractFinancials } from "@/lib/permissions";
 import {
   Search,
   Phone,
@@ -25,6 +26,7 @@ import {
   Ban,
   CheckCircle2,
   BookOpen,
+  DollarSign,
 } from "lucide-react";
 import Link from "next/link";
 import {
@@ -39,6 +41,10 @@ import {
   CancelEnrollmentModal,
   CancelEnrollmentData,
 } from "./cancel-enrollment-modal";
+import {
+  EditContractFinancialsModal,
+  ContractEnrollmentOption,
+} from "./edit-contract-financials-modal";
 
 export interface StudentItem {
   id: string;
@@ -88,6 +94,7 @@ export function StudentsTable({
   userRole,
 }: StudentsTableProps) {
   const canPrintAttendance = userRole === "ADMIN" || userRole === "SECRETARY";
+  const canEditFinancials = canEditContractFinancials(userRole);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>(initialClassFilter);
 
@@ -104,6 +111,10 @@ export function StudentsTable({
 
   const [activeEditModal, setActiveEditModal] = useState<StudentEditData | null>(null);
   const [activeCancelModal, setActiveCancelModal] = useState<CancelEnrollmentData | null>(null);
+  const [activeFinancialModal, setActiveFinancialModal] = useState<{
+    studentName: string;
+    enrollments: ContractEnrollmentOption[];
+  } | null>(null);
 
   const filteredStudents = initialStudents.filter((st) => {
     const term = searchTerm.toLowerCase();
@@ -328,6 +339,30 @@ export function StudentsTable({
                           Editar
                         </Button>
 
+                        {/* Botão de Alteração Financeira do Contrato (Apenas ADMIN — bloqueado para Secretaria) */}
+                        {canEditFinancials && st.enrollments && st.enrollments.length > 0 && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setActiveFinancialModal({
+                                studentName: st.fullName,
+                                enrollments: st.enrollments!.map((en) => ({
+                                  id: en.id,
+                                  enrollmentNumber: en.enrollmentNumber,
+                                  status: en.status,
+                                  className: en.class?.name || "Turma Geral",
+                                })),
+                              })
+                            }
+                            className="h-8 gap-1 text-xs text-emerald-700 hover:text-emerald-900 border-emerald-200 hover:bg-emerald-50 font-semibold"
+                            title="Alterar mensalidade, desconto e sincronizar cobranças no Asaas (Apenas Admin)"
+                          >
+                            <DollarSign className="h-3.5 w-3.5 text-emerald-600" />
+                            Financeiro
+                          </Button>
+                        )}
+
                         {/* Botão de Transferência de Turma (Apenas para matrículas ativas) */}
                         {primaryEnrollment && primaryEnrollment.class && primaryEnrollment.status === "ACTIVE" && (
                           <Button
@@ -455,6 +490,41 @@ export function StudentsTable({
           isOpen={true}
           onClose={() => setActiveEditModal(null)}
           student={activeEditModal}
+          canEditFinancials={canEditFinancials}
+          onOpenFinancialEdit={
+            canEditFinancials && activeEditModal.enrollments && activeEditModal.enrollments.length > 0
+              ? () => {
+                  const targetStudent = initialStudents.find((s) => s.id === activeEditModal.id);
+                  const ens = (targetStudent?.enrollments || activeEditModal.enrollments || []).map(
+                    (en: any) => ({
+                      id: en.id,
+                      enrollmentNumber: en.enrollmentNumber,
+                      status: en.status,
+                      className: en.class?.name || "Turma Geral",
+                    })
+                  );
+                  const name = activeEditModal.fullName;
+                  setActiveEditModal(null);
+                  setActiveFinancialModal({
+                    studentName: name,
+                    enrollments: ens,
+                  });
+                }
+              : undefined
+          }
+          onSuccess={() => {
+            window.location.reload();
+          }}
+        />
+      )}
+
+      {/* Modal Administrativo de Edição Financeira do Contrato + Sincronização Asaas */}
+      {canEditFinancials && activeFinancialModal && (
+        <EditContractFinancialsModal
+          isOpen={true}
+          onClose={() => setActiveFinancialModal(null)}
+          studentName={activeFinancialModal.studentName}
+          enrollments={activeFinancialModal.enrollments}
           onSuccess={() => {
             window.location.reload();
           }}
