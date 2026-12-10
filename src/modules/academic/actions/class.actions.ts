@@ -16,6 +16,7 @@ import { eq, inArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { AsaasService } from "@/modules/financial/services/asaas.service";
 
 const createClassSchema = z
   .object({
@@ -183,7 +184,47 @@ export async function deleteClassAction(classId: string) {
       };
     }
 
-    // 2. Exclui em transação atômica todas as dependências da turma no banco de dados
+    // 2. Coleta cobranças pendentes no Asaas vinculadas a esta turma para cancelar no gateway
+    const classEnrollmentsForGateway = await db
+      .select({ id: enrollments.id })
+      .from(enrollments)
+      .where(eq(enrollments.classId, classId));
+
+    const gatewayEnrollmentIds = classEnrollmentsForGateway.map((e) => e.id);
+    if (gatewayEnrollmentIds.length > 0) {
+      const linkedInvoices = await db
+        .select({
+          id: invoices.id,
+          status: invoices.status,
+          gateway: invoices.gateway,
+          gatewayInvoiceId: invoices.gatewayInvoiceId,
+        })
+        .from(invoices)
+        .where(inArray(invoices.enrollmentId, gatewayEnrollmentIds));
+
+      for (const inv of linkedInvoices) {
+        if (
+          (inv.status === "PENDING" || inv.status === "OVERDUE") &&
+          inv.gatewayInvoiceId &&
+          inv.gatewayInvoiceId.startsWith("pay_") &&
+          !/_\d+$/.test(inv.gatewayInvoiceId)
+        ) {
+          const account = inv.gateway?.toUpperCase().includes("PARTNER") ? "PARTNER" : "CALL";
+          if (AsaasService.isConfigured(account)) {
+            try {
+              await AsaasService.deletePayment(inv.gatewayInvoiceId, account);
+            } catch (asaasErr) {
+              console.warn(
+                `[deleteClassAction] Não foi possível cancelar cobrança ${inv.gatewayInvoiceId} no Asaas:`,
+                asaasErr
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Exclui em transação atômica todas as dependências da turma no banco de dados
     await db.transaction(async (tx) => {
       // Remove transferências que citam essa turma
       await tx

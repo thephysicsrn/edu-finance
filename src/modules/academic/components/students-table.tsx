@@ -116,12 +116,32 @@ export function StudentsTable({
     enrollments: ContractEnrollmentOption[];
   } | null>(null);
 
+  const normalizeText = (value?: string | null) =>
+    (value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
   const filteredStudents = initialStudents.filter((st) => {
-    const term = searchTerm.toLowerCase();
-    const nameMatch = st.fullName.toLowerCase().includes(term);
-    const cpfMatch = (st.cpf || "").replace(/\D/g, "").includes(term.replace(/\D/g, ""));
-    const guardianMatch = (st.guardian?.fullName || "").toLowerCase().includes(term);
-    const matchesSearch = nameMatch || cpfMatch || guardianMatch;
+    const rawTerm = searchTerm.trim();
+    const normalizedTerm = normalizeText(rawTerm);
+    const cleanDigits = rawTerm.replace(/\D/g, "");
+
+    const matchesSearch =
+      !normalizedTerm ||
+      normalizeText(st.fullName).includes(normalizedTerm) ||
+      normalizeText(st.guardian?.fullName).includes(normalizedTerm) ||
+      normalizeText(st.email).includes(normalizedTerm) ||
+      normalizeText(st.guardian?.email).includes(normalizedTerm) ||
+      (st.enrollments || []).some((e) =>
+        normalizeText(e.enrollmentNumber).includes(normalizedTerm)
+      ) ||
+      (cleanDigits.length > 0 &&
+        ((st.cpf || "").replace(/\D/g, "").includes(cleanDigits) ||
+          (st.guardian?.cpf || "").replace(/\D/g, "").includes(cleanDigits) ||
+          (st.phone || "").replace(/\D/g, "").includes(cleanDigits) ||
+          (st.guardian?.phone || "").replace(/\D/g, "").includes(cleanDigits)));
 
     const matchesClass =
       selectedClassFilter === "ALL" ||
