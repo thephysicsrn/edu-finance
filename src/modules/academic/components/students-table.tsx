@@ -511,6 +511,7 @@ export function StudentsTable({
           onClose={() => setActiveEditModal(null)}
           student={activeEditModal}
           canEditFinancials={canEditFinancials}
+          canDeleteStudent={canEditFinancials}
           onOpenFinancialEdit={
             canEditFinancials && activeEditModal.enrollments && activeEditModal.enrollments.length > 0
               ? () => {

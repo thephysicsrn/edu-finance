@@ -400,6 +400,20 @@ export class AsaasService {
   }
 
   /**
+   * 5.1. Cancela uma assinatura recorrente no Asaas
+   */
+  static async deleteSubscription(
+    subscriptionId: string,
+    account: AsaasAccount = "CALL"
+  ): Promise<{ deleted: boolean; id: string }> {
+    return await this.request<{ deleted: boolean; id: string }>(
+      `/subscriptions/${subscriptionId}`,
+      { method: "DELETE" },
+      account
+    );
+  }
+
+  /**
    * 6. Busca detalhes de uma cobrança no Asaas por ID (pay_...)
    */
   static async getPayment(

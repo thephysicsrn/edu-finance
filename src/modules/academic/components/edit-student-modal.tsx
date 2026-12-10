@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { updateStudentAction } from "../actions/student.actions";
+import { updateStudentAction, deleteStudentPermanentlyAction } from "../actions/student.actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,7 +13,17 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import { UserCheck, X, Loader2, Save, User, ShieldCheck, DollarSign } from "lucide-react";
+import {
+  UserCheck,
+  X,
+  Loader2,
+  Save,
+  User,
+  ShieldCheck,
+  DollarSign,
+  Trash2,
+  AlertTriangle,
+} from "lucide-react";
 
 export interface StudentEditData {
   id: string;
@@ -46,6 +56,7 @@ interface EditStudentModalProps {
   onClose: () => void;
   student: StudentEditData;
   canEditFinancials?: boolean;
+  canDeleteStudent?: boolean;
   onOpenFinancialEdit?: () => void;
   onSuccess?: () => void;
 }
@@ -55,11 +66,14 @@ export function EditStudentModal({
   onClose,
   student,
   canEditFinancials = false,
+  canDeleteStudent = false,
   onOpenFinancialEdit,
   onSuccess,
 }: EditStudentModalProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Form states - Aluno
@@ -131,6 +145,32 @@ export function EditStudentModal({
       setError(err?.message || "Erro inesperado.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handlePermanentDelete() {
+    if (deleting || loading) return;
+    setDeleting(true);
+    setError(null);
+
+    try {
+      const res = await deleteStudentPermanentlyAction(student.id);
+      if (res.success) {
+        onClose();
+        if (onSuccess) {
+          onSuccess();
+        } else {
+          router.refresh();
+        }
+      } else {
+        setError(res.error || "Erro ao excluir aluno do banco de dados.");
+        setShowDeleteConfirm(false);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Erro inesperado ao excluir aluno.");
+      setShowDeleteConfirm(false);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -410,13 +450,89 @@ export function EditStudentModal({
               </div>
             )}
 
+            {/* ZONA DE PERIGO: EXCLUSÃO DEFINITIVA DO ALUNO (RESTRITO A ADMINISTRADORES) */}
+            {canDeleteStudent && (
+              <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3">
+                {!showDeleteConfirm ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="font-bold text-xs text-rose-950 flex items-center gap-1.5">
+                        <Trash2 className="h-4 w-4 text-rose-600" />
+                        Exclusão Definitiva do Banco de Dados
+                      </p>
+                      <p className="text-[11px] text-rose-800/80">
+                        Remove permanentemente este aluno, suas matrículas, faturas, pagamentos e cancela cobranças pendentes no Asaas.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loading || deleting}
+                      onClick={() => setShowDeleteConfirm(true)}
+                      className="text-xs gap-1.5 border-rose-300 text-rose-700 hover:bg-rose-100 hover:text-rose-900"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Excluir Definitivamente
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-start gap-2 text-rose-900">
+                      <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs">
+                        <p className="font-bold">
+                          Tem certeza que deseja apagar &ldquo;{student.fullName}&rdquo; definitivamente?
+                        </p>
+                        <p className="text-[11px] text-rose-800 leading-relaxed">
+                          Esta ação é <strong>irreversível</strong> e apagará o aluno, matrículas, faturas, pagamentos, presenças e o responsável (se não houver outros filhos vinculados) de <strong>todo o banco de dados</strong>, além de cancelar cobranças pendentes no Asaas.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={deleting}
+                        onClick={() => setShowDeleteConfirm(false)}
+                        className="text-xs bg-white"
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={deleting}
+                        onClick={handlePermanentDelete}
+                        className="text-xs gap-1.5"
+                      >
+                        {deleting ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Excluindo do Banco...
+                          </>
+                        ) : (
+                          <>
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Sim, Excluir do Banco
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={onClose}
-                disabled={loading}
+                disabled={loading || deleting}
                 className="text-xs"
               >
                 Cancelar
@@ -424,7 +540,7 @@ export function EditStudentModal({
               <Button
                 type="submit"
                 size="sm"
-                disabled={loading}
+                disabled={loading || deleting}
                 className="text-xs gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white"
               >
                 {loading ? (

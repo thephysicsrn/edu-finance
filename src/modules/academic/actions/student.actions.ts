@@ -1,11 +1,21 @@
 "use server";
 
 import { db } from "@/db";
-import { students, guardians, enrollments, invoices, users } from "@/db/schema";
+import {
+  students,
+  guardians,
+  enrollments,
+  invoices,
+  payments,
+  attendance,
+  classTransfers,
+  users,
+} from "@/db/schema";
 import { eq, and, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { canEditContractFinancials } from "@/lib/permissions";
 import { AsaasService } from "@/modules/financial/services/asaas.service";
 
 // Schema de Atualização de Dados do Aluno e Responsável
@@ -244,6 +254,138 @@ export async function cancelEnrollmentAction(input: CancelEnrollmentInput) {
     return {
       success: false,
       error: error?.message || "Erro ao cancelar matrícula.",
+    };
+  }
+}
+
+/**
+ * Exclusão definitiva de um aluno e todos os registros financeiros/acadêmicos vinculados
+ * do banco de dados, cancelando cobranças/assinaturas pendentes no Asaas.
+ * Restrito estritamente a Administradores (ADMIN).
+ */
+export async function deleteStudentPermanentlyAction(studentId: string) {
+  try {
+    const session = await auth();
+    if (!session?.user || !canEditContractFinancials(session.user.role)) {
+      return {
+        success: false,
+        error:
+          "Acesso negado: apenas Administradores podem excluir definitivamente um aluno do banco de dados.",
+      };
+    }
+
+    const parsedId = z.string().uuid("ID do aluno inválido.").safeParse(studentId);
+    if (!parsedId.success) {
+      return { success: false, error: "ID do aluno inválido." };
+    }
+
+    const student = await db.query.students.findFirst({
+      where: eq(students.id, parsedId.data),
+      with: {
+        guardian: true,
+        enrollments: true,
+        invoices: true,
+      },
+    });
+
+    if (!student) {
+      return { success: false, error: "Aluno não encontrado no banco de dados." };
+    }
+
+    // 1. Cancela cobranças e assinaturas pendentes/vencidas vinculadas no Asaas
+    const cancelledSubs = new Set<string>();
+    for (const inv of student.invoices || []) {
+      if (inv.status !== "PENDING" && inv.status !== "OVERDUE") continue;
+      const gwId = inv.gatewayInvoiceId?.trim() || "";
+      if (!gwId) continue;
+
+      const account = inv.gateway?.toUpperCase().includes("PARTNER") ? "PARTNER" : "CALL";
+      if (!AsaasService.isConfigured(account)) continue;
+
+      if (gwId.startsWith("sub_")) {
+        const baseSubId = gwId.replace(/_\d+$/, "");
+        if (!cancelledSubs.has(baseSubId)) {
+          cancelledSubs.add(baseSubId);
+          try {
+            await AsaasService.deleteSubscription(baseSubId, account);
+          } catch (subErr) {
+            console.warn(
+              `[deleteStudentPermanentlyAction] Erro ao cancelar assinatura ${baseSubId} no Asaas:`,
+              subErr
+            );
+          }
+        }
+      } else if (gwId.startsWith("pay_") && !/_\d+$/.test(gwId)) {
+        try {
+          await AsaasService.deletePayment(gwId, account);
+        } catch (payErr) {
+          console.warn(
+            `[deleteStudentPermanentlyAction] Erro ao cancelar cobrança ${gwId} no Asaas:`,
+            payErr
+          );
+        }
+      }
+    }
+
+    // 2. Exclusão atômica em cascata no PostgreSQL respeitando FKs RESTRICT
+    const guardianId = student.guardianId;
+    const guardianEmail = student.guardian?.email?.toLowerCase().trim() || null;
+
+    await db.transaction(async (tx) => {
+      const studentInvoices = await tx
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(eq(invoices.studentId, student.id));
+
+      const invoiceIds = studentInvoices.map((i) => i.id);
+
+      if (invoiceIds.length > 0) {
+        await tx.delete(payments).where(inArray(payments.invoiceId, invoiceIds));
+        await tx.delete(invoices).where(inArray(invoices.id, invoiceIds));
+      }
+
+      await tx.delete(classTransfers).where(eq(classTransfers.studentId, student.id));
+      await tx.delete(attendance).where(eq(attendance.studentId, student.id));
+      await tx.delete(enrollments).where(eq(enrollments.studentId, student.id));
+      await tx.delete(students).where(eq(students.id, student.id));
+
+      // Remove o responsável (e sua conta de portal GUARDIAN) apenas se não tiver outros alunos vinculados
+      if (guardianId) {
+        const remainingStudents = await tx
+          .select({ id: students.id })
+          .from(students)
+          .where(eq(students.guardianId, guardianId));
+
+        if (remainingStudents.length === 0) {
+          await tx.delete(guardians).where(eq(guardians.id, guardianId));
+
+          if (guardianEmail) {
+            await tx
+              .delete(users)
+              .where(and(eq(users.email, guardianEmail), eq(users.role, "GUARDIAN")));
+          }
+        }
+      }
+    });
+
+    revalidatePath("/academic/students");
+    revalidatePath("/academic/classes");
+    revalidatePath("/academic/attendance");
+    revalidatePath("/financial/invoices");
+    revalidatePath("/financial/defaulters");
+    revalidatePath("/financial/cashflow");
+    revalidatePath("/portal-do-responsavel");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      message: `Aluno "${student.fullName}" e todos os registros vinculados foram excluídos definitivamente do banco de dados.`,
+    };
+  } catch (error: any) {
+    console.error("[deleteStudentPermanentlyAction error]:", error);
+    return {
+      success: false,
+      error: error?.message || "Erro ao excluir aluno definitivamente do banco de dados.",
     };
   }
 }
