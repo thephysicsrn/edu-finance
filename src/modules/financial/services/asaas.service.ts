@@ -529,7 +529,7 @@ export class AsaasService {
   }
 
   /**
-   * 10. Atualiza valor e/ou desconto de uma assinatura recorrente no Asaas (PUT /v3/subscriptions/{id})
+   * 10. Atualiza valor, limite de parcelas e/ou desconto de uma assinatura recorrente no Asaas (PUT /v3/subscriptions/{id})
    */
   static async updateSubscription(
     subscriptionId: string,
@@ -537,6 +537,7 @@ export class AsaasService {
       value: number;
       nextDueDate?: string;
       description?: string;
+      maxPayments?: number;
       updatePendingPayments?: boolean;
       discount?: {
         value: number;
@@ -556,6 +557,9 @@ export class AsaasService {
     }
     if (input.description) {
       payload.description = input.description;
+    }
+    if (typeof input.maxPayments === "number" && input.maxPayments >= 1) {
+      payload.maxPayments = input.maxPayments;
     }
     if (input.discount) {
       payload.discount = {

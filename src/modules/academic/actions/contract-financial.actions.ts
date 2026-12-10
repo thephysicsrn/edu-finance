@@ -1,13 +1,14 @@
 "use server";
 
 import { db } from "@/db";
-import { enrollments, invoices } from "@/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { enrollments, invoices, payments } from "@/db/schema";
+import { eq, asc, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { canEditContractFinancials } from "@/lib/permissions";
 import { AsaasService, AsaasAccount } from "@/modules/financial/services/asaas.service";
+import { BillingGatewayService } from "@/modules/financial/services/billing-gateway.service";
 
 export interface ContractInvoicePreview {
   id: string;
@@ -187,6 +188,8 @@ const updateContractFinancialsSchema = z
     keepMaterialShare: z.boolean().default(true),
     changeDueDay: z.boolean().default(false),
     newDueDay: z.coerce.number().int().min(1).max(28).optional(),
+    changeInstallmentsCount: z.boolean().default(false),
+    targetOpenInstallmentsCount: z.coerce.number().int().min(1).max(24).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.discountAmount > data.monthlyTuition) {
@@ -203,6 +206,18 @@ const updateContractFinancialsSchema = z
         path: ["newDueDay"],
       });
     }
+    if (
+      data.changeInstallmentsCount &&
+      (!data.targetOpenInstallmentsCount ||
+        data.targetOpenInstallmentsCount < 1 ||
+        data.targetOpenInstallmentsCount > 24)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Informe uma quantidade de parcelas entre 1 e 24.",
+        path: ["targetOpenInstallmentsCount"],
+      });
+    }
   });
 
 export type UpdateContractFinancialsInput = z.infer<typeof updateContractFinancialsSchema>;
@@ -212,6 +227,8 @@ export interface UpdateContractFinancialsResult {
   message?: string;
   error?: string;
   updatedInvoicesCount?: number;
+  createdInvoicesCount?: number;
+  cancelledInvoicesCount?: number;
   asaasSyncedCount?: number;
   warnings?: string[];
 }
@@ -254,7 +271,11 @@ export async function updateContractFinancialsAction(
     const enrollment = await db.query.enrollments.findFirst({
       where: eq(enrollments.id, data.enrollmentId),
       with: {
-        student: true,
+        student: {
+          with: {
+            guardian: true,
+          },
+        },
         class: {
           with: {
             course: true,
@@ -273,8 +294,12 @@ export async function updateContractFinancialsAction(
     const allowedStatuses =
       data.applyScope === "PENDING_AND_OVERDUE" ? ["PENDING", "OVERDUE"] : ["PENDING"];
 
-    const targetInvoices = (enrollment.invoices || []).filter(
-      (inv) => inv.invoiceType === "TUITION" && allowedStatuses.includes(inv.status)
+    const allTuitionInvoices = (enrollment.invoices || []).filter(
+      (inv) => inv.invoiceType === "TUITION"
+    );
+    const paidTuitionInvoices = allTuitionInvoices.filter((inv) => inv.status === "PAID");
+    const targetInvoices = allTuitionInvoices.filter((inv) =>
+      allowedStatuses.includes(inv.status)
     );
 
     const courseName = enrollment.class?.course?.name || "Curso";
@@ -283,6 +308,8 @@ export async function updateContractFinancialsAction(
 
     const warnings: string[] = [];
     let updatedInvoicesCount = 0;
+    let createdInvoicesCount = 0;
+    let cancelledInvoicesCount = 0;
     let asaasSyncedCount = 0;
 
     // 1. Atualiza primeiro os metadados financeiros na matrícula (desconto/motivo)
@@ -299,7 +326,12 @@ export async function updateContractFinancialsAction(
       })
       .where(eq(enrollments.id, enrollment.id));
 
-    if (targetInvoices.length === 0) {
+    const desiredOpenCount =
+      data.changeInstallmentsCount && data.targetOpenInstallmentsCount
+        ? data.targetOpenInstallmentsCount
+        : targetInvoices.length;
+
+    if (targetInvoices.length === 0 && desiredOpenCount === 0) {
       revalidatePath("/academic/students");
       revalidatePath("/financial/invoices");
       revalidatePath("/financial/defaulters");
@@ -310,6 +342,8 @@ export async function updateContractFinancialsAction(
       return {
         success: true,
         updatedInvoicesCount: 0,
+        createdInvoicesCount: 0,
+        cancelledInvoicesCount: 0,
         asaasSyncedCount: 0,
         warnings: [
           "Os parâmetros da matrícula foram atualizados, mas não havia mensalidades em aberto no escopo selecionado para sincronizar.",
@@ -318,11 +352,46 @@ export async function updateContractFinancialsAction(
       };
     }
 
+    // Divide parcelas alvo entre mantidas (atualizadas) e excedentes (se houver redução de parcelamento)
+    const invoicesToKeep = targetInvoices.slice(0, desiredOpenCount);
+    const invoicesToRemove =
+      desiredOpenCount < targetInvoices.length ? targetInvoices.slice(desiredOpenCount) : [];
+    const extraToCreateCount =
+      desiredOpenCount > targetInvoices.length ? desiredOpenCount - targetInvoices.length : 0;
+
+    const newTotalInstallments = Math.max(
+      1,
+      paidTuitionInvoices.length + desiredOpenCount
+    );
+
+    // Determina a conta Asaas predominante e se o contrato usa Asaas
+    const referenceInvoice =
+      targetInvoices[0] || paidTuitionInvoices[0] || allTuitionInvoices[0];
+    const primaryAccount = resolveAsaasAccount(referenceInvoice?.gateway);
+    const isExternalOnlyContract =
+      allTuitionInvoices.length > 0 &&
+      allTuitionInvoices.every((inv) => inv.gateway === "EXTERNAL_PAYMENT");
+    const isSubscriptionContract = targetInvoices.some((inv) =>
+      inv.gatewayInvoiceId?.startsWith("sub_")
+    );
+    const baseSubscriptionId = isSubscriptionContract
+      ? targetInvoices
+          .find((inv) => inv.gatewayInvoiceId?.startsWith("sub_"))
+          ?.gatewayInvoiceId?.replace(/_\d+$/, "") || null
+      : null;
+
+    // Dia de vencimento base para novas parcelas
+    const inferredDueDay =
+      data.changeDueDay && data.newDueDay
+        ? data.newDueDay
+        : Number(String(referenceInvoice?.dueDate || "2026-01-10").split("-")[2]) || 10;
+    const safeDueDay = Math.min(28, Math.max(1, inferredDueDay));
+
     // Controle para assinaturas recorrentes (sub_...) serem atualizadas uma única vez no Asaas
     const updatedSubscriptions = new Map<string, { ok: boolean; error?: string }>();
 
-    // 2. Processa cada fatura alvo: sincroniza com Asaas (quando vinculada) e grava no banco
-    for (const inv of targetInvoices) {
+    // 2. Processa cada fatura MANTIDA: sincroniza com Asaas (quando vinculada) e grava no banco
+    for (const inv of invoicesToKeep) {
       const matShare = data.keepMaterialShare ? Number(inv.materialAmount || 0) : 0;
       const newTuitionAfterDiscount = Number((monthlyTuition - effectiveDiscount).toFixed(2));
       const newNominalTotal = Number((monthlyTuition + matShare).toFixed(2));
@@ -364,6 +433,7 @@ export async function updateContractFinancialsAction(
                 baseSubId,
                 {
                   value: newFinalTotal,
+                  maxPayments: data.changeInstallmentsCount ? newTotalInstallments : undefined,
                   updatePendingPayments: true,
                 },
                 account
@@ -425,10 +495,10 @@ export async function updateContractFinancialsAction(
 
           const chargeDesc =
             effectiveDiscount > 0
-              ? `Mensalidade ${inv.installmentNumber}/${inv.totalInstallments} (${courseName}) - Desconto de pontualidade até o vencimento`
+              ? `Mensalidade ${inv.installmentNumber}/${newTotalInstallments} (${courseName}) - Desconto de pontualidade até o vencimento`
               : matShare > 0
-              ? `Mensalidade ${inv.installmentNumber}/${inv.totalInstallments} (${courseName}) + Material Didático`
-              : `Mensalidade ${inv.installmentNumber}/${inv.totalInstallments} - ${courseName}`;
+              ? `Mensalidade ${inv.installmentNumber}/${newTotalInstallments} (${courseName}) + Material Didático`
+              : `Mensalidade ${inv.installmentNumber}/${newTotalInstallments} - ${courseName}`;
 
           const updatedPayment = await AsaasService.updatePayment(
             gwId,
@@ -507,6 +577,7 @@ export async function updateContractFinancialsAction(
       await db
         .update(invoices)
         .set({
+          totalInstallments: newTotalInstallments,
           amount: newNominalTotal.toFixed(2),
           discountAmount: effectiveDiscount.toFixed(2),
           finalAmount: newFinalTotal.toFixed(2),
@@ -529,6 +600,191 @@ export async function updateContractFinancialsAction(
       }
     }
 
+    // 3. REDUÇÃO DE PARCELAMENTO: cancela parcelas excedentes no Asaas e remove do banco
+    for (const inv of invoicesToRemove) {
+      const account = resolveAsaasAccount(inv.gateway);
+      const gwId = inv.gatewayInvoiceId?.trim() || "";
+      let canDeleteLocal = true;
+
+      if (gwId.startsWith("pay_") && !/_\d+$/.test(gwId)) {
+        if (AsaasService.isConfigured(account)) {
+          try {
+            const livePayment = await AsaasService.getPayment(gwId, account);
+            if (
+              livePayment.status === "RECEIVED" ||
+              livePayment.status === "CONFIRMED" ||
+              livePayment.status === "RECEIVED_IN_CASH"
+            ) {
+              warnings.push(
+                `Parcela ${inv.installmentNumber}/${inv.totalInstallments} (${gwId}) já foi PAGA no Asaas e não pôde ser removida.`
+              );
+              canDeleteLocal = false;
+            } else {
+              await AsaasService.deletePayment(gwId, account);
+              asaasSyncedCount++;
+            }
+          } catch (delErr: any) {
+            warnings.push(
+              `Parcela ${inv.installmentNumber}/${inv.totalInstallments} (${gwId}): erro ao cancelar no Asaas (${
+                delErr?.message || "falha"
+              }). Mantida sem remoção.`
+            );
+            canDeleteLocal = false;
+          }
+        }
+      }
+
+      if (canDeleteLocal) {
+        await db.delete(payments).where(eq(payments.invoiceId, inv.id));
+        await db.delete(invoices).where(eq(invoices.id, inv.id));
+        cancelledInvoicesCount++;
+      }
+    }
+
+    // 4. AUMENTO DE PARCELAMENTO: gera novas mensalidades sequenciais (e cria cobranças no Asaas)
+    if (extraToCreateCount > 0) {
+      const maxExistingNumber = allTuitionInvoices.reduce(
+        (max, inv) => Math.max(max, inv.installmentNumber || 0),
+        0
+      );
+      const lastDueDateStr =
+        invoicesToKeep[invoicesToKeep.length - 1]?.dueDate ||
+        allTuitionInvoices[allTuitionInvoices.length - 1]?.dueDate ||
+        todayStr;
+      const [baseYear, baseMonth] = String(lastDueDateStr).split("-").map(Number);
+
+      const guardian = enrollment.student?.guardian;
+      const customerInfo = {
+        name: guardian?.fullName || enrollment.student?.fullName || "Responsável",
+        cpf: guardian?.cpf || enrollment.student?.cpf || "00000000000",
+        email: guardian?.email || enrollment.student?.email || undefined,
+        phone: guardian?.phone || enrollment.student?.phone || undefined,
+        address: guardian?.address || enrollment.student?.address || undefined,
+      };
+
+      const newTuitionAfterDiscount = Number((monthlyTuition - effectiveDiscount).toFixed(2));
+      const billingLabel = primaryAccount === "PARTNER" ? "Curso Parceiro" : "Call Cursos Isolados";
+      const auditTag = `Parcelamento ajustado por ${actorName} em ${new Date().toLocaleDateString("pt-BR")}${
+        data.discountReason?.trim() ? ` (${data.discountReason.trim()})` : ""
+      }`;
+
+      for (let idx = 0; idx < extraToCreateCount; idx++) {
+        const nextInstNumber = maxExistingNumber + idx + 1;
+        const nextDateObj = new Date(
+          baseYear || new Date().getFullYear(),
+          (baseMonth || new Date().getMonth() + 1) - 1 + (idx + 1),
+          1
+        );
+        let dueDateString = `${nextDateObj.getFullYear()}-${String(
+          nextDateObj.getMonth() + 1
+        ).padStart(2, "0")}-${String(safeDueDay).padStart(2, "0")}`;
+
+        if (dueDateString < todayStr) {
+          const safeDate = new Date();
+          safeDate.setDate(safeDate.getDate() + 3 + idx * 30);
+          dueDateString = safeDate.toISOString().split("T")[0];
+        }
+
+        const newInvoiceId = crypto.randomUUID();
+        const chargeDesc =
+          effectiveDiscount > 0
+            ? `Mensalidade ${nextInstNumber}/${newTotalInstallments} (${courseName}) - Desconto de pontualidade até o vencimento`
+            : `Mensalidade ${nextInstNumber}/${newTotalInstallments} - ${courseName}`;
+
+        let gatewayName: string = isExternalOnlyContract
+          ? "INTERNAL"
+          : primaryAccount === "PARTNER"
+          ? "ASAAS_PARTNER"
+          : "ASAAS_CALL";
+        let gatewayInvoiceId: string | null = null;
+        let gatewayPaymentUrl: string | null = null;
+        let pixCopiaECola: string | null = null;
+        let pixQrCodeUrl: string | null = null;
+        let barcode: string | null = null;
+
+        if (isSubscriptionContract && baseSubscriptionId) {
+          gatewayInvoiceId = `${baseSubscriptionId}_${nextInstNumber}`;
+          asaasSyncedCount++;
+        } else if (!isExternalOnlyContract) {
+          try {
+            const charge = await BillingGatewayService.createCharge(
+              {
+                id: newInvoiceId,
+                description: chargeDesc,
+                amount: monthlyTuition,
+                discountAmount: effectiveDiscount,
+                finalAmount: newTuitionAfterDiscount,
+                dueDate: dueDateString,
+                invoiceType: "TUITION",
+              },
+              customerInfo,
+              primaryAccount
+            );
+            gatewayName = charge.gateway;
+            gatewayInvoiceId = charge.gatewayInvoiceId;
+            gatewayPaymentUrl = charge.gatewayPaymentUrl;
+            pixCopiaECola = charge.pixCopiaECola;
+            pixQrCodeUrl = charge.pixQrCodeUrl;
+            barcode = charge.barcode;
+            asaasSyncedCount++;
+          } catch (createErr: any) {
+            warnings.push(
+              `Nova parcela ${nextInstNumber}/${newTotalInstallments}: falha ao criar cobrança no Asaas (${
+                createErr?.message || "erro"
+              }). Parcela não criada.`
+            );
+            continue;
+          }
+        }
+
+        const newNotes =
+          effectiveDiscount > 0
+            ? `Mensalidade com desconto até o vencimento: R$ ${newTuitionAfterDiscount.toFixed(2)} (Valor normal após vencimento: R$ ${monthlyTuition.toFixed(2)}) [${courseName}] [Faturamento: ${billingLabel}] | ${auditTag}`
+            : `Mensalidade regular - ${courseName} [Faturamento: ${billingLabel}] | ${auditTag}`;
+
+        await db.insert(invoices).values({
+          id: newInvoiceId,
+          enrollmentId: enrollment.id,
+          studentId: enrollment.studentId,
+          invoiceType: "TUITION",
+          installmentNumber: nextInstNumber,
+          totalInstallments: newTotalInstallments,
+          amount: monthlyTuition.toFixed(2),
+          discountAmount: effectiveDiscount.toFixed(2),
+          finalAmount: newTuitionAfterDiscount.toFixed(2),
+          tuitionAmount: newTuitionAfterDiscount.toFixed(2),
+          materialAmount: "0.00",
+          isUnified: false,
+          unifiedDetails: null,
+          dueDate: dueDateString,
+          status: "PENDING",
+          gateway: gatewayName,
+          gatewayInvoiceId,
+          gatewayPaymentUrl,
+          pixCopiaECola,
+          pixQrCodeUrl,
+          barcode,
+          notes: newNotes,
+          lastSyncedAt: new Date(),
+        });
+
+        createdInvoicesCount++;
+      }
+    }
+
+    // 5. Atualiza totalInstallments nas parcelas já pagas para manter a numeração (ex.: 1/8, 2/8) coerente
+    if (data.changeInstallmentsCount && paidTuitionInvoices.length > 0) {
+      await db
+        .update(invoices)
+        .set({ totalInstallments: newTotalInstallments, updatedAt: new Date() })
+        .where(
+          inArray(
+            invoices.id,
+            paidTuitionInvoices.map((i) => i.id)
+          )
+        );
+    }
+
     revalidatePath("/academic/students");
     revalidatePath("/financial/invoices");
     revalidatePath("/financial/defaulters");
@@ -538,25 +794,35 @@ export async function updateContractFinancialsAction(
     revalidatePath(`/academic/enrollments/${enrollment.id}/carne`);
     revalidatePath(`/academic/enrollments/${enrollment.id}/receipt`);
 
-    if (updatedInvoicesCount === 0 && warnings.length > 0) {
+    const totalTouched = updatedInvoicesCount + createdInvoicesCount + cancelledInvoicesCount;
+    if (totalTouched === 0 && warnings.length > 0) {
       return {
         success: false,
         updatedInvoicesCount: 0,
+        createdInvoicesCount: 0,
+        cancelledInvoicesCount: 0,
         asaasSyncedCount: 0,
         warnings,
         error: warnings[0],
       };
     }
 
+    const summaryParts: string[] = [];
+    if (updatedInvoicesCount > 0) summaryParts.push(`${updatedInvoicesCount} atualizada(s)`);
+    if (createdInvoicesCount > 0) summaryParts.push(`${createdInvoicesCount} criada(s)`);
+    if (cancelledInvoicesCount > 0) summaryParts.push(`${cancelledInvoicesCount} cancelada(s)`);
+
     return {
       success: true,
       updatedInvoicesCount,
+      createdInvoicesCount,
+      cancelledInvoicesCount,
       asaasSyncedCount,
       warnings,
       message:
         asaasSyncedCount > 0
-          ? `${updatedInvoicesCount} parcela(s) atualizada(s) no sistema e ${asaasSyncedCount} sincronizada(s) com o Asaas (incluindo novo PIX e boleto)!`
-          : `${updatedInvoicesCount} parcela(s) atualizada(s) com sucesso no contrato!`,
+          ? `Parcelamento salvo (${summaryParts.join(", ")}) e ${asaasSyncedCount} operação(ões) sincronizada(s) com o Asaas (PIX e boletos atualizados)!`
+          : `Contrato atualizado (${summaryParts.join(", ")}) com sucesso!`,
     };
   } catch (error: any) {
     console.error("[updateContractFinancialsAction error]:", error);

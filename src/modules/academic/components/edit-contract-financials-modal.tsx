@@ -83,6 +83,7 @@ export function EditContractFinancialsModal({
   const [keepMaterialShare, setKeepMaterialShare] = useState<boolean>(true);
   const [changeDueDay, setChangeDueDay] = useState<boolean>(false);
   const [newDueDay, setNewDueDay] = useState<number>(10);
+  const [targetOpenInstallmentsCount, setTargetOpenInstallmentsCount] = useState<number>(1);
 
   useEffect(() => {
     if (!isOpen || !selectedEnrollmentId) return;
@@ -114,6 +115,7 @@ export function EditContractFinancialsModal({
         setNewDueDay(d.currentDueDay || 10);
         setChangeDueDay(false);
         setApplyScope("PENDING_ONLY");
+        setTargetOpenInstallmentsCount(Math.max(1, d.pendingCount));
       } else {
         setSummary(null);
         setError(res.error);
@@ -163,6 +165,45 @@ export function EditContractFinancialsModal({
       : inv.status === "PENDING"
   );
 
+  const currentOpenCount = affectedInvoices.length;
+  const effectiveTargetCount = Math.max(1, targetOpenInstallmentsCount);
+  const isInstallmentCountChanged = effectiveTargetCount !== currentOpenCount;
+  const keptInvoices = affectedInvoices.slice(0, effectiveTargetCount);
+  const removedInvoices =
+    effectiveTargetCount < currentOpenCount ? affectedInvoices.slice(effectiveTargetCount) : [];
+  const addedCount =
+    effectiveTargetCount > currentOpenCount ? effectiveTargetCount - currentOpenCount : 0;
+
+  // Prévia das novas parcelas que serão criadas caso o parcelamento aumente
+  const previewAddedRows = (() => {
+    if (addedCount <= 0 || !summary) return [];
+    const maxNum = (summary.invoices || []).reduce(
+      (max, inv) => Math.max(max, inv.installmentNumber || 0),
+      0
+    );
+    const lastDue =
+      keptInvoices[keptInvoices.length - 1]?.dueDate ||
+      summary.invoices[summary.invoices.length - 1]?.dueDate ||
+      new Date().toISOString().split("T")[0];
+    const [baseY, baseM] = String(lastDue).split("-").map(Number);
+    const dueD = changeDueDay ? newDueDay : summary.currentDueDay || 10;
+    const rows: Array<{ installmentNumber: number; dueDate: string }> = [];
+    for (let i = 0; i < addedCount; i++) {
+      const d = new Date(baseY || new Date().getFullYear(), (baseM || 1) - 1 + (i + 1), 1);
+      rows.push({
+        installmentNumber: maxNum + i + 1,
+        dueDate: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+          Math.min(28, Math.max(1, dueD))
+        ).padStart(2, "0")}`,
+      });
+    }
+    return rows;
+  })();
+
+  const isExternalOnly =
+    Boolean(summary?.invoices.length) &&
+    summary!.invoices.every((inv) => inv.gateway === "EXTERNAL_PAYMENT");
+
   const affectedAsaasCount = affectedInvoices.filter(
     (inv) =>
       Boolean(inv.gatewayInvoiceId) &&
@@ -173,6 +214,16 @@ export function EditContractFinancialsModal({
   const sampleMaterialShare = keepMaterialShare
     ? affectedInvoices.find((inv) => inv.materialAmount > 0)?.materialAmount || 0
     : 0;
+
+  const projectedOpenTotal = Number(
+    (
+      keptInvoices.reduce(
+        (sum, inv) => sum + computedFinalTuition + (keepMaterialShare ? inv.materialAmount : 0),
+        0
+      ) +
+      addedCount * computedFinalTuition
+    ).toFixed(2)
+  );
 
   async function handleSaveAndSync() {
     if (!summary || submitting) return;
@@ -190,6 +241,8 @@ export function EditContractFinancialsModal({
         keepMaterialShare,
         changeDueDay,
         newDueDay: changeDueDay ? newDueDay : undefined,
+        changeInstallmentsCount: isInstallmentCountChanged,
+        targetOpenInstallmentsCount: isInstallmentCountChanged ? effectiveTargetCount : undefined,
       });
 
       if (res.success) {
@@ -201,6 +254,11 @@ export function EditContractFinancialsModal({
         const refreshed = await getEnrollmentFinancialSummaryAction(summary.enrollmentId);
         if (refreshed.success) {
           setSummary(refreshed.data);
+          const nextOpen =
+            applyScope === "PENDING_AND_OVERDUE"
+              ? refreshed.data.pendingCount + refreshed.data.overdueCount
+              : refreshed.data.pendingCount;
+          setTargetOpenInstallmentsCount(Math.max(1, nextOpen));
         }
         router.refresh();
       } else {
@@ -346,11 +404,11 @@ export function EditContractFinancialsModal({
                 </div>
               </div>
 
-              {/* Valor da Mensalidade + Motivo */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Valor da Mensalidade + Parcelamento + Motivo */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <Label htmlFor="contractMonthlyFee" className="text-xs font-bold text-slate-800">
-                    Valor Nominal da Mensalidade (R$) *
+                    Mensalidade Nominal (R$) *
                   </Label>
                   <Input
                     id="contractMonthlyFee"
@@ -362,24 +420,59 @@ export function EditContractFinancialsModal({
                     className="mt-1 h-9 font-bold text-indigo-950"
                   />
                   <span className="text-[10px] text-slate-400">
-                    Valor integral (cobrado após o vencimento)
+                    Valor integral (após o vencimento)
+                  </span>
+                </div>
+
+                <div>
+                  <Label htmlFor="contractInstallments" className="text-xs font-bold text-slate-800">
+                    Parcelamento (Em Aberto) *
+                  </Label>
+                  <select
+                    id="contractInstallments"
+                    value={targetOpenInstallmentsCount}
+                    onChange={(e) => setTargetOpenInstallmentsCount(Number(e.target.value))}
+                    className="mt-1 w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-bold text-indigo-950 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  >
+                    {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n}x {n === currentOpenCount ? "(Atual)" : ""} —{" "}
+                        {formatCurrency(computedFinalTuition)}/mês
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[10px] block mt-0.5 font-medium">
+                    {addedCount > 0 ? (
+                      <span className="text-emerald-700">
+                        +{addedCount} nova(s) parcela(s) {!isExternalOnly ? "criada(s) no Asaas" : ""}
+                      </span>
+                    ) : removedInvoices.length > 0 ? (
+                      <span className="text-rose-600">
+                        -{removedInvoices.length} parcela(s) cancelada(s){" "}
+                        {!isExternalOnly ? "no Asaas" : ""}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">
+                        Total em aberto: {formatCurrency(projectedOpenTotal)}
+                      </span>
+                    )}
                   </span>
                 </div>
 
                 <div>
                   <Label htmlFor="contractReason" className="text-xs font-bold text-slate-800">
-                    Motivo / Justificativa da Alteração
+                    Motivo / Justificativa
                   </Label>
                   <Input
                     id="contractReason"
-                    placeholder="Ex: Bolsa aprovada pela direção, renegociação..."
+                    placeholder="Ex: Renegociação, bolsa, novo parcelamento..."
                     maxLength={250}
                     value={discountReason}
                     onChange={(e) => setDiscountReason(e.target.value)}
                     className="mt-1 h-9 text-xs"
                   />
                   <span className="text-[10px] text-slate-400">
-                    Registrado no histórico de auditoria das faturas
+                    Salvo no histórico das faturas
                   </span>
                 </div>
               </div>
@@ -540,7 +633,10 @@ export function EditContractFinancialsModal({
                       type="radio"
                       name="applyScopeRadio"
                       checked={applyScope === "PENDING_ONLY"}
-                      onChange={() => setApplyScope("PENDING_ONLY")}
+                      onChange={() => {
+                        setApplyScope("PENDING_ONLY");
+                        setTargetOpenInstallmentsCount(Math.max(1, summary.pendingCount));
+                      }}
                       className="text-indigo-600"
                     />
                     <span>
@@ -552,7 +648,12 @@ export function EditContractFinancialsModal({
                       type="radio"
                       name="applyScopeRadio"
                       checked={applyScope === "PENDING_AND_OVERDUE"}
-                      onChange={() => setApplyScope("PENDING_AND_OVERDUE")}
+                      onChange={() => {
+                        setApplyScope("PENDING_AND_OVERDUE");
+                        setTargetOpenInstallmentsCount(
+                          Math.max(1, summary.pendingCount + summary.overdueCount)
+                        );
+                      }}
                       className="text-indigo-600"
                     />
                     <span>
@@ -602,25 +703,28 @@ export function EditContractFinancialsModal({
 
               {/* Prévia das Parcelas Impactadas */}
               <div className="rounded-xl border border-slate-200 overflow-hidden">
-                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-slate-800 text-xs">
-                    Parcelas que serão atualizadas ({affectedInvoices.length})
+                    Resumo do Parcelamento: {effectiveTargetCount} parcela(s) em aberto ({formatCurrency(projectedOpenTotal)})
                   </span>
                   <span className="text-[11px] text-blue-700 font-semibold">
-                    {affectedAsaasCount > 0
-                      ? `${affectedAsaasCount} cobrança(s) sincronizada(s) no Asaas`
+                    {affectedAsaasCount > 0 || (!isExternalOnly && addedCount > 0)
+                      ? `Sincronização Asaas ativa (${keptInvoices.length} atualizada${
+                          addedCount > 0 ? `, +${addedCount} nova` : ""
+                        }${removedInvoices.length > 0 ? `, -${removedInvoices.length} cancelada` : ""})`
                       : "Sem cobranças Asaas pendentes"}
                   </span>
                 </div>
-                {affectedInvoices.length === 0 ? (
+                {keptInvoices.length === 0 && previewAddedRows.length === 0 && removedInvoices.length === 0 ? (
                   <div className="p-4 text-center text-slate-500 text-xs">
                     Nenhuma mensalidade em aberto no escopo selecionado. Apenas os parâmetros da matrícula serão atualizados.
                   </div>
                 ) : (
-                  <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
-                    {affectedInvoices.map((inv) => {
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+                    {keptInvoices.map((inv) => {
                       const mat = keepMaterialShare ? inv.materialAmount : 0;
                       const previewNewFinal = Number((computedFinalTuition + mat).toFixed(2));
+                      const totalAfter = summary.paidCount + effectiveTargetCount;
                       return (
                         <div
                           key={inv.id}
@@ -628,7 +732,7 @@ export function EditContractFinancialsModal({
                         >
                           <div className="flex items-center gap-2">
                             <span className="font-mono font-bold text-slate-600">
-                              {inv.installmentNumber}/{inv.totalInstallments}
+                              {inv.installmentNumber}/{totalAfter}
                             </span>
                             <span className="text-slate-500">{formatDate(inv.dueDate)}</span>
                             {inv.gatewayInvoiceId && (
@@ -651,6 +755,55 @@ export function EditContractFinancialsModal({
                         </div>
                       );
                     })}
+
+                    {previewAddedRows.map((row) => {
+                      const totalAfter = summary.paidCount + effectiveTargetCount;
+                      return (
+                        <div
+                          key={`new-inst-${row.installmentNumber}`}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-emerald-50/60"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-emerald-800">
+                              {row.installmentNumber}/{totalAfter}
+                            </span>
+                            <span className="text-emerald-800">{formatDate(row.dueDate)}</span>
+                            <Badge
+                              variant="outline"
+                              className="text-[9px] py-0 px-1.5 bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold"
+                            >
+                              {isExternalOnly ? "+ Nova parcela" : "+ Nova no Asaas"}
+                            </Badge>
+                          </div>
+                          <span className="font-mono font-bold text-emerald-800">
+                            {formatCurrency(computedFinalTuition)}
+                          </span>
+                        </div>
+                      );
+                    })}
+
+                    {removedInvoices.map((inv) => (
+                      <div
+                        key={`rem-inst-${inv.id}`}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-rose-50/70"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-rose-700 line-through">
+                            {inv.installmentNumber}/{inv.totalInstallments}
+                          </span>
+                          <span className="text-rose-700 line-through">{formatDate(inv.dueDate)}</span>
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] py-0 px-1.5 bg-rose-100 text-rose-800 border-rose-300 font-semibold"
+                          >
+                            {inv.gatewayInvoiceId ? "Será cancelada no Asaas" : "Será removida"}
+                          </Badge>
+                        </div>
+                        <span className="font-mono text-rose-600 line-through">
+                          {formatCurrency(inv.finalAmount)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
