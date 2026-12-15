@@ -65,10 +65,13 @@ export function ExportDefaultersCsvButton({
       "download",
       `cobranca_inadimplentes_${new Date().toISOString().split("T")[0]}.csv`
     );
+    link.style.display = "none";
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => {
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }, 1000);
   }
 
   return (

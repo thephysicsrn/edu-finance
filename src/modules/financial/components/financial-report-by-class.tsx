@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useRouter, usePathname } from "next/navigation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -53,11 +56,86 @@ export interface ClassFinancialDetail {
 
 interface FinancialReportByClassProps {
   initialClasses: ClassFinancialDetail[];
+  initialStartDate?: string;
+  initialEndDate?: string;
 }
 
-export function FinancialReportByClass({ initialClasses }: FinancialReportByClassProps) {
+export function FinancialReportByClass({
+  initialClasses,
+  initialStartDate = "",
+  initialEndDate = "",
+}: FinancialReportByClassProps) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>("ALL");
   const [showStudentsBreakdown, setShowStudentsBreakdown] = useState<boolean>(true);
+  const [startDateInput, setStartDateInput] = useState<string>(initialStartDate);
+  const [endDateInput, setEndDateInput] = useState<string>(initialEndDate);
+
+  useEffect(() => {
+    setStartDateInput(initialStartDate);
+    setEndDateInput(initialEndDate);
+  }, [initialStartDate, initialEndDate]);
+
+  function applyDateRange(nextStart: string, nextEnd: string) {
+    const params = new URLSearchParams();
+    if (nextStart) params.set("startDate", nextStart);
+    if (nextEnd) params.set("endDate", nextEnd);
+    const qs = params.toString();
+    router.push(qs ? `${pathname}?${qs}` : pathname);
+  }
+
+  function applyQuickPreset(preset: "THIS_MONTH" | "LAST_MONTH" | "THIS_YEAR" | "ALL") {
+    const now = new Date();
+    const toIso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+    if (preset === "ALL") {
+      setStartDateInput("");
+      setEndDateInput("");
+      applyDateRange("", "");
+      return;
+    }
+
+    if (preset === "THIS_MONTH") {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      const s = toIso(start);
+      const e = toIso(end);
+      setStartDateInput(s);
+      setEndDateInput(e);
+      applyDateRange(s, e);
+      return;
+    }
+
+    if (preset === "LAST_MONTH") {
+      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const end = new Date(now.getFullYear(), now.getMonth(), 0);
+      const s = toIso(start);
+      const e = toIso(end);
+      setStartDateInput(s);
+      setEndDateInput(e);
+      applyDateRange(s, e);
+      return;
+    }
+
+    const start = new Date(now.getFullYear(), 0, 1);
+    const end = new Date(now.getFullYear(), 11, 31);
+    const s = toIso(start);
+    const e = toIso(end);
+    setStartDateInput(s);
+    setEndDateInput(e);
+    applyDateRange(s, e);
+  }
+
+  const periodLabel =
+    initialStartDate && initialEndDate
+      ? `${formatDate(initialStartDate)} a ${formatDate(initialEndDate)}`
+      : initialStartDate
+      ? `A partir de ${formatDate(initialStartDate)}`
+      : initialEndDate
+      ? `Até ${formatDate(initialEndDate)}`
+      : "Todo o período";
 
   const filteredClasses = selectedClassFilter === "ALL"
     ? initialClasses
@@ -77,10 +155,28 @@ export function FinancialReportByClass({ initialClasses }: FinancialReportByClas
   }
 
   function handleExportCsv() {
+    if (!filteredClasses || filteredClasses.length === 0) {
+      alert("Não há dados para exportar no período e turma selecionados.");
+      return;
+    }
+
+    const escapeCell = (val: string | number) =>
+      `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const formatNum = (val: number) => val.toFixed(2).replace(".", ",");
+
+    const shiftLabel = (shift: string) =>
+      shift === "MORNING" ? "Manhã" : shift === "NIGHT" ? "Noite" : shift === "AFTERNOON" ? "Tarde" : shift;
+
+    const lines: string[] = [];
+    lines.push([escapeCell("RELATÓRIO FINANCEIRO EXECUTIVO & FECHAMENTO POR TURMA")].join(";"));
+    lines.push([escapeCell("Período de Extração"), escapeCell(periodLabel)].join(";"));
+    lines.push([escapeCell("Data de Emissão"), escapeCell(formatDate(new Date()))].join(";"));
+    lines.push("");
+
     const headers = [
       "Turma",
       "Turno",
-      "Alunos Ativos",
+      "Alunos",
       "Mensalidades (R$)",
       "Material Didático (R$)",
       "Taxa Matrícula (R$)",
@@ -89,34 +185,100 @@ export function FinancialReportByClass({ initialClasses }: FinancialReportByClas
       "Total em Atraso (R$)",
       "Taxa Adimplência (%)",
     ];
+    lines.push(headers.map(escapeCell).join(";"));
 
-    const rows = filteredClasses.map((c) => [
-      `"${c.className}"`,
-      `"${c.shift}"`,
-      c.enrollmentCount,
-      c.totalTuition.toFixed(2),
-      c.totalMaterial.toFixed(2),
-      c.totalEnrollmentFee.toFixed(2),
-      c.totalExpected.toFixed(2),
-      c.totalPaid.toFixed(2),
-      c.totalOverdue.toFixed(2),
-      `${c.recoveryRate}%`,
-    ]);
+    for (const c of filteredClasses) {
+      lines.push(
+        [
+          escapeCell(c.className),
+          escapeCell(shiftLabel(c.shift)),
+          c.enrollmentCount,
+          formatNum(c.totalTuition),
+          formatNum(c.totalMaterial),
+          formatNum(c.totalEnrollmentFee),
+          formatNum(c.totalExpected),
+          formatNum(c.totalPaid),
+          formatNum(c.totalOverdue),
+          escapeCell(`${c.recoveryRate}%`),
+        ].join(";")
+      );
+    }
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute(
-      "download",
-      `relatorio_financeiro_por_turma_${new Date().toISOString().split("T")[0]}.csv`
+    lines.push(
+      [
+        escapeCell("TOTAL CONSOLIDADO"),
+        escapeCell("-"),
+        filteredClasses.reduce((acc, c) => acc + c.enrollmentCount, 0),
+        formatNum(grandTuition),
+        formatNum(grandMaterial),
+        formatNum(grandFee),
+        formatNum(grandExpected),
+        formatNum(grandPaid),
+        formatNum(grandOverdue),
+        escapeCell(`${grandRate}%`),
+      ].join(";")
     );
+
+    if (showStudentsBreakdown) {
+      const studentRows: string[] = [];
+      for (const cls of filteredClasses) {
+        for (const st of cls.studentsList || []) {
+          studentRows.push(
+            [
+              escapeCell(cls.className),
+              escapeCell(st.studentName),
+              escapeCell(st.guardianName),
+              formatNum(st.tuitionValue),
+              formatNum(st.materialValue),
+              st.paidCount,
+              st.invoicesCount,
+              escapeCell(st.pendingCount === 0 ? "Em dia" : `${st.pendingCount} pendente(s)`),
+            ].join(";")
+          );
+        }
+      }
+
+      if (studentRows.length > 0) {
+        lines.push("");
+        lines.push([escapeCell("DETALHAMENTO POR ALUNO NO PERÍODO")].join(";"));
+        lines.push(
+          [
+            "Turma",
+            "Aluno",
+            "Responsável Legal",
+            "Mensalidade Curso (R$)",
+            "Cota Material (R$)",
+            "Parcelas Pagas",
+            "Total Parcelas",
+            "Status",
+          ]
+            .map(escapeCell)
+            .join(";")
+        );
+        lines.push(...studentRows);
+      }
+    }
+
+    const csvContent = "\uFEFF" + lines.join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = window.URL.createObjectURL(blob);
+
+    const periodSlug =
+      initialStartDate || initialEndDate
+        ? `${initialStartDate || "inicio"}_a_${initialEndDate || "hoje"}`
+        : new Date().toISOString().split("T")[0];
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `relatorio_executivo_${periodSlug}.csv`;
+    link.style.display = "none";
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+
+    window.setTimeout(() => {
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }, 1000);
   }
 
   return (
@@ -129,53 +291,157 @@ export function FinancialReportByClass({ initialClasses }: FinancialReportByClas
             <p className="text-xs text-slate-600">Relatório Administrativo de Fechamento Contábil por Turma</p>
           </div>
           <div className="text-right text-xs text-slate-500">
+            <p>Período: <strong>{periodLabel}</strong></p>
             <p>Data de Emissão: {formatDate(new Date())}</p>
             <p>Critério: Separação de Serviço Educacional vs. Material Didático</p>
           </div>
         </div>
       </div>
 
-      {/* Barra de Ações Administrativas & Filtro por Turma */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 print:hidden">
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <Filter className="h-4 w-4 text-slate-500" />
-          <span className="text-xs font-semibold text-slate-700">Filtrar Turma:</span>
-          <select
-            value={selectedClassFilter}
-            onChange={(e) => setSelectedClassFilter(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 p-2 bg-white text-slate-900 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-          >
-            <option value="ALL">Todas as Turmas (Consolidado)</option>
-            {initialClasses.map((c) => (
-              <option key={c.classId} value={c.classId}>
-                {c.className} ({c.shift === "MORNING" ? "Manhã" : c.shift === "NIGHT" ? "Noite" : "Tarde"})
-              </option>
-            ))}
-          </select>
-        </div>
+      {/* Painel de Calendário (Data Inicial & Data Final) + Ações Administrativas */}
+      <Card className="border-slate-200 shadow-xs print:hidden">
+        <CardContent className="p-4 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <Label htmlFor="reportStartDate" className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mb-1">
+                  <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                  Data Inicial
+                </Label>
+                <Input
+                  id="reportStartDate"
+                  type="date"
+                  value={startDateInput}
+                  onChange={(e) => setStartDateInput(e.target.value)}
+                  className="h-9 text-xs w-40 bg-white"
+                />
+              </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportCsv}
-            className="text-xs gap-1.5 text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 border-slate-300"
-          >
-            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-            Exportar Planilha (CSV)
-          </Button>
+              <div>
+                <Label htmlFor="reportEndDate" className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mb-1">
+                  <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                  Data Final
+                </Label>
+                <Input
+                  id="reportEndDate"
+                  type="date"
+                  value={endDateInput}
+                  min={startDateInput || undefined}
+                  onChange={(e) => setEndDateInput(e.target.value)}
+                  className="h-9 text-xs w-40 bg-white"
+                />
+              </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handlePrintReport}
-            className="text-xs gap-1.5 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50 border-indigo-200"
-          >
-            <Printer className="h-4 w-4 text-indigo-600" />
-            Extrair / Imprimir Relatório
-          </Button>
-        </div>
-      </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => applyDateRange(startDateInput, endDateInput)}
+                className="h-9 px-4 text-xs bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+              >
+                Aplicar Período
+              </Button>
+
+              {(initialStartDate || initialEndDate || startDateInput || endDateInput) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => applyQuickPreset("ALL")}
+                  className="h-9 px-3 text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  Limpar Datas
+                </Button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 mr-1">Atalhos:</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => applyQuickPreset("THIS_MONTH")}
+                className="h-7 px-2.5 text-[11px] cursor-pointer"
+              >
+                Mês Atual
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => applyQuickPreset("LAST_MONTH")}
+                className="h-7 px-2.5 text-[11px] cursor-pointer"
+              >
+                Mês Anterior
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => applyQuickPreset("THIS_YEAR")}
+                className="h-7 px-2.5 text-[11px] cursor-pointer"
+              >
+                Este Ano
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => applyQuickPreset("ALL")}
+                className="h-7 px-2.5 text-[11px] cursor-pointer"
+              >
+                Todo Período
+              </Button>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <Filter className="h-4 w-4 text-slate-500" />
+              <span className="text-xs font-semibold text-slate-700">Filtrar Turma:</span>
+              <select
+                value={selectedClassFilter}
+                onChange={(e) => setSelectedClassFilter(e.target.value)}
+                className="text-xs rounded-lg border border-slate-300 p-2 bg-white text-slate-900 font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+              >
+                <option value="ALL">Todas as Turmas (Consolidado)</option>
+                {initialClasses.map((c) => (
+                  <option key={c.classId} value={c.classId}>
+                    {c.className} ({c.shift === "MORNING" ? "Manhã" : c.shift === "NIGHT" ? "Noite" : "Tarde"})
+                  </option>
+                ))}
+              </select>
+              <Badge variant="outline" className="text-[11px] bg-indigo-50 text-indigo-700 border-indigo-200">
+                Período: {periodLabel}
+              </Badge>
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleExportCsv}
+                className="text-xs gap-1.5 text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 border-slate-300 cursor-pointer"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                Exportar Planilha (CSV)
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handlePrintReport}
+                className="text-xs gap-1.5 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50 border-indigo-200 cursor-pointer"
+              >
+                <Printer className="h-4 w-4 text-indigo-600" />
+                Extrair / Imprimir Relatório
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Cards de Resumo Contábil com Discriminação da Taxa de Material */}
       <div className="grid gap-4 grid-cols-2 md:grid-cols-4 print:grid-cols-4">

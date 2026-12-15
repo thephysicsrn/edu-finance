@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { invoices, classes, enrollments, students, guardians } from "@/db/schema";
-import { sql, eq } from "drizzle-orm";
+import { invoices, classes, enrollments } from "@/db/schema";
+import { sql, eq, and, gte, lte, ne, SQL } from "drizzle-orm";
 import { TrendingUp } from "lucide-react";
 import {
   FinancialReportByClass,
@@ -9,11 +9,38 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function CashflowReportPage() {
+interface CashflowReportPageProps {
+  searchParams?: Promise<{
+    startDate?: string;
+    endDate?: string;
+  }>;
+}
+
+export default async function CashflowReportPage({ searchParams }: CashflowReportPageProps) {
+  const params = await searchParams;
+  const rawStart = params?.startDate?.trim() || "";
+  const rawEnd = params?.endDate?.trim() || "";
+  const isIsoDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+  const startDate = isIsoDate(rawStart) ? rawStart : "";
+  const endDate = isIsoDate(rawEnd) ? rawEnd : "";
+
   let classFinancials: ClassFinancialDetail[] = [];
 
   try {
-    // 1. Agregação contábil por turma separando Mensalidades e Taxa de Material
+    const invoiceConditions: SQL[] = [ne(invoices.status, "CANCELLED")];
+    if (startDate) {
+      invoiceConditions.push(gte(invoices.dueDate, startDate));
+    }
+    if (endDate) {
+      invoiceConditions.push(lte(invoices.dueDate, endDate));
+    }
+    const invoiceJoinCondition = and(
+      eq(invoices.enrollmentId, enrollments.id),
+      ...invoiceConditions
+    );
+
+    // 1. Agregação contábil por turma separando Mensalidades e Taxa de Material no período
     const rawClassData = await db
       .select({
         classId: classes.id,
@@ -29,7 +56,7 @@ export default async function CashflowReportPage() {
       })
       .from(classes)
       .leftJoin(enrollments, eq(enrollments.classId, classes.id))
-      .leftJoin(invoices, eq(invoices.enrollmentId, enrollments.id))
+      .leftJoin(invoices, invoiceJoinCondition)
       .groupBy(classes.id, classes.name, classes.shift);
 
     // 2. Busca detalhada dos alunos matriculados em cada turma
@@ -40,9 +67,9 @@ export default async function CashflowReportPage() {
             student: {
               with: {
                 guardian: true,
-                invoices: true,
               },
             },
+            invoices: true,
           },
         },
       },
@@ -52,7 +79,12 @@ export default async function CashflowReportPage() {
       const clsFull = classesWithStudents.find((c) => c.id === rc.classId);
       const studentsList = (clsFull?.enrollments || []).map((en) => {
         const st = en.student;
-        const stInvoices = st.invoices || [];
+        const stInvoices = (en.invoices || []).filter((inv) => {
+          if (inv.status === "CANCELLED") return false;
+          if (startDate && inv.dueDate < startDate) return false;
+          if (endDate && inv.dueDate > endDate) return false;
+          return true;
+        });
         const paidCount = stInvoices.filter((i) => i.status === "PAID").length;
         const pendingCount = stInvoices.filter(
           (i) => i.status === "PENDING" || i.status === "OVERDUE"
@@ -193,7 +225,11 @@ export default async function CashflowReportPage() {
         </p>
       </div>
 
-      <FinancialReportByClass initialClasses={classFinancials} />
+      <FinancialReportByClass
+        initialClasses={classFinancials}
+        initialStartDate={startDate}
+        initialEndDate={endDate}
+      />
     </div>
   );
 }
