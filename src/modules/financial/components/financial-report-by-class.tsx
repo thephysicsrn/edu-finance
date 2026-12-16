@@ -59,14 +59,35 @@ export interface ClassFinancialDetail {
   }>;
 }
 
+export interface ReceivableRecordItem {
+  id: string;
+  classId: string;
+  className: string;
+  studentName: string;
+  guardianName: string;
+  invoiceType: string;
+  installmentNumber: number;
+  totalInstallments: number;
+  dueDate: string;
+  paidAt: string | null;
+  status: string;
+  gateway: string;
+  paymentMethod: string | null;
+  cardInstallments: number | null;
+  finalAmount: number;
+  notes: string | null;
+}
+
 interface FinancialReportByClassProps {
   initialClasses: ClassFinancialDetail[];
+  receivableRecords?: ReceivableRecordItem[];
   initialStartDate?: string;
   initialEndDate?: string;
 }
 
 export function FinancialReportByClass({
   initialClasses,
+  receivableRecords = [],
   initialStartDate = "",
   initialEndDate = "",
 }: FinancialReportByClassProps) {
@@ -75,6 +96,7 @@ export function FinancialReportByClass({
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>("ALL");
   const [showStudentsBreakdown, setShowStudentsBreakdown] = useState<boolean>(true);
   const [showEmptyClasses, setShowEmptyClasses] = useState<boolean>(false);
+  const [originFilter, setOriginFilter] = useState<"ALL" | "EXTERNAL_PAYMENT" | "ASAAS" | "SCHOOL_DESK">("ALL");
   const [startDateInput, setStartDateInput] = useState<string>(initialStartDate);
   const [endDateInput, setEndDateInput] = useState<string>(initialEndDate);
 
@@ -164,6 +186,45 @@ export function FinancialReportByClass({
   const grandOverdue = filteredClasses.reduce((acc, c) => acc + c.totalOverdue, 0);
   const grandRate = grandExpected > 0 ? Math.round((grandPaid / grandExpected) * 100) : 0;
   const hasEnrollmentFee = grandFee > 0;
+
+  function formatPaymentMethodLabel(method?: string | null, installments?: number | null) {
+    if (!method) return "-";
+    switch (method) {
+      case "CREDIT_CARD":
+        return installments && installments > 1
+          ? `Cartão Crédito (${installments}x)`
+          : "Cartão Crédito (À Vista)";
+      case "DEBIT_CARD":
+        return "Cartão Débito";
+      case "PIX":
+        return "PIX";
+      case "CASH":
+        return "Dinheiro";
+      case "BOLETO":
+        return "Boleto";
+      case "BANK_TRANSFER":
+        return "Transferência";
+      default:
+        return method;
+    }
+  }
+
+  function formatOriginLabel(gateway: string) {
+    if (gateway === "EXTERNAL_PAYMENT") return "Pagamento Externo";
+    if (gateway === "SCHOOL_DESK") return "Balcão Escola";
+    if (gateway?.startsWith("ASAAS")) return "Asaas";
+    return gateway || "Interno";
+  }
+
+  const filteredReceivables = receivableRecords.filter((rec) => {
+    if (selectedClassFilter !== "ALL" && rec.classId !== selectedClassFilter) {
+      return false;
+    }
+    if (originFilter === "EXTERNAL_PAYMENT") return rec.gateway === "EXTERNAL_PAYMENT";
+    if (originFilter === "SCHOOL_DESK") return rec.gateway === "SCHOOL_DESK";
+    if (originFilter === "ASAAS") return rec.gateway?.startsWith("ASAAS");
+    return true;
+  });
 
   function handlePrintReport() {
     window.print();
@@ -283,6 +344,61 @@ export function FinancialReportByClass({
             .join(";")
         );
         lines.push(...studentRows);
+      }
+    }
+
+    if (filteredReceivables.length > 0) {
+      lines.push("");
+      lines.push([escapeCell("REGISTROS DE RECEBÍVEIS & PAGAMENTOS EXTERNOS NO PERÍODO")].join(";"));
+      lines.push(
+        [
+          "Turma",
+          "Aluno",
+          "Responsável Legal",
+          "Tipo",
+          "Parcela",
+          "Origem",
+          "Forma Pagamento",
+          "Data Pagamento",
+          "Vencimento",
+          "Valor (R$)",
+          "Status",
+          "Observações",
+        ]
+          .map(escapeCell)
+          .join(";")
+      );
+
+      for (const rec of filteredReceivables) {
+        const tipoLabel =
+          rec.invoiceType === "MATERIAL"
+            ? "Material Didático"
+            : rec.invoiceType === "ENROLLMENT_FEE"
+            ? "Taxa Matrícula"
+            : "Mensalidade";
+        const parcelaLabel =
+          rec.invoiceType === "TUITION"
+            ? `${rec.installmentNumber}/${rec.totalInstallments}`
+            : "Única";
+        const statusLabel =
+          rec.status === "PAID" ? "Quitado" : rec.status === "OVERDUE" ? "Em Atraso" : "A Vencer";
+
+        lines.push(
+          [
+            escapeCell(rec.className),
+            escapeCell(rec.studentName),
+            escapeCell(rec.guardianName),
+            escapeCell(tipoLabel),
+            escapeCell(parcelaLabel),
+            escapeCell(formatOriginLabel(rec.gateway)),
+            escapeCell(formatPaymentMethodLabel(rec.paymentMethod, rec.cardInstallments)),
+            escapeCell(rec.paidAt ? formatDate(rec.paidAt) : "-"),
+            escapeCell(formatDate(rec.dueDate)),
+            formatNum(rec.finalAmount),
+            escapeCell(statusLabel),
+            escapeCell(rec.notes || ""),
+          ].join(";")
+        );
       }
     }
 
@@ -765,6 +881,136 @@ export function FinancialReportByClass({
           </div>
         </div>
       )}
+
+      {/* Registros Detalhados de Recebíveis & Pagamentos Externos no Período */}
+      <Card className="border-slate-200 shadow-sm overflow-hidden">
+        <CardHeader className="border-b border-slate-100 bg-slate-50/50 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <DollarSign className="h-5 w-5 text-emerald-600" />
+                Registros de Recebíveis & Pagamentos Externos ({filteredReceivables.length})
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Todos os lançamentos do período ({periodLabel}), incluindo recebíveis de <strong>Pagamento Externo</strong>, <strong>Balcão</strong> e <strong>Asaas</strong> (por vencimento ou data do pagamento).
+              </CardDescription>
+            </div>
+
+            <div className="print:hidden flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "ALL", label: "Todos" },
+                  { id: "EXTERNAL_PAYMENT", label: "Pagamento Externo" },
+                  { id: "ASAAS", label: "Asaas" },
+                  { id: "SCHOOL_DESK", label: "Balcão" },
+                ] as const
+              ).map((opt) => (
+                <Button
+                  key={opt.id}
+                  type="button"
+                  size="sm"
+                  variant={originFilter === opt.id ? "default" : "outline"}
+                  onClick={() => setOriginFilter(opt.id)}
+                  className="h-7 px-2.5 text-[11px] cursor-pointer"
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {filteredReceivables.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              Nenhum registro de recebível ou pagamento encontrado neste período e filtro.
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-[540px] overflow-y-auto">
+              <Table>
+                <TableHeader className="bg-slate-50 sticky top-0 z-10">
+                  <TableRow className="text-xs">
+                    <TableHead>Aluno / Responsável</TableHead>
+                    <TableHead>Turma</TableHead>
+                    <TableHead>Parcela / Tipo</TableHead>
+                    <TableHead>Origem & Forma</TableHead>
+                    <TableHead className="text-center">Data Pagamento</TableHead>
+                    <TableHead className="text-center">Vencimento</TableHead>
+                    <TableHead className="text-right">Valor</TableHead>
+                    <TableHead className="text-center">Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredReceivables.map((rec) => {
+                    const isExt = rec.gateway === "EXTERNAL_PAYMENT";
+                    const isPaid = rec.status === "PAID";
+                    return (
+                      <TableRow key={rec.id} className="text-xs hover:bg-slate-50/70">
+                        <TableCell className="py-2">
+                          <p className="font-semibold text-slate-900">{rec.studentName}</p>
+                          <p className="text-[11px] text-slate-500">{rec.guardianName}</p>
+                        </TableCell>
+                        <TableCell className="text-slate-700 py-2">{rec.className}</TableCell>
+                        <TableCell className="py-2">
+                          <span className="font-medium text-slate-800">
+                            {rec.invoiceType === "MATERIAL"
+                              ? "Material Didático"
+                              : rec.invoiceType === "ENROLLMENT_FEE"
+                              ? "Taxa Matrícula"
+                              : `Mensalidade ${rec.installmentNumber}/${rec.totalInstallments}`}
+                          </span>
+                        </TableCell>
+                        <TableCell className="py-2">
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] ${
+                              isExt
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : rec.gateway === "SCHOOL_DESK"
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-blue-50 text-blue-700 border-blue-200"
+                            }`}
+                          >
+                            {formatOriginLabel(rec.gateway)}
+                          </Badge>
+                          {rec.paymentMethod && (
+                            <span className="block text-[10px] text-slate-500 mt-0.5">
+                              {formatPaymentMethodLabel(rec.paymentMethod, rec.cardInstallments)}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-center font-mono text-xs py-2">
+                          {rec.paidAt ? formatDate(rec.paidAt) : "-"}
+                        </TableCell>
+                        <TableCell className="text-center font-mono text-xs py-2">
+                          {formatDate(rec.dueDate)}
+                        </TableCell>
+                        <TableCell className="text-right font-bold text-slate-900 py-2">
+                          {formatCurrency(rec.finalAmount)}
+                        </TableCell>
+                        <TableCell className="text-center py-2">
+                          <Badge
+                            variant={
+                              isPaid
+                                ? "success"
+                                : rec.status === "OVERDUE"
+                                ? "destructive"
+                                : "warning"
+                            }
+                            className="text-[10px]"
+                          >
+                            {isPaid ? "Quitado" : rec.status === "OVERDUE" ? "Em Atraso" : "A Vencer"}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

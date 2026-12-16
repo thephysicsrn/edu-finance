@@ -1,10 +1,11 @@
 import { db } from "@/db";
-import { invoices, classes, enrollments } from "@/db/schema";
-import { sql, eq, and, gte, lte, ne, SQL } from "drizzle-orm";
+import { invoices, classes, enrollments, payments } from "@/db/schema";
+import { sql, eq, and, gte, lte, ne, or, exists, SQL } from "drizzle-orm";
 import { TrendingUp } from "lucide-react";
 import {
   FinancialReportByClass,
   ClassFinancialDetail,
+  ReceivableRecordItem,
 } from "@/modules/financial/components/financial-report-by-class";
 
 export const dynamic = "force-dynamic";
@@ -26,19 +27,62 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
   const endDate = isIsoDate(rawEnd) ? rawEnd : "";
 
   let classFinancials: ClassFinancialDetail[] = [];
+  let receivableRecords: ReceivableRecordItem[] = [];
 
   try {
     const invoiceConditions: SQL[] = [ne(invoices.status, "CANCELLED")];
-    if (startDate) {
-      invoiceConditions.push(gte(invoices.dueDate, startDate));
+
+    if (startDate || endDate) {
+      const dueDateConds: SQL[] = [];
+      const paidDateConds: SQL[] = [eq(payments.invoiceId, invoices.id)];
+
+      if (startDate) {
+        dueDateConds.push(gte(invoices.dueDate, startDate));
+        paidDateConds.push(
+          sql`(${payments.paidAt} AT TIME ZONE 'America/Sao_Paulo')::date >= ${startDate}::date`
+        );
+      }
+      if (endDate) {
+        dueDateConds.push(lte(invoices.dueDate, endDate));
+        paidDateConds.push(
+          sql`(${payments.paidAt} AT TIME ZONE 'America/Sao_Paulo')::date <= ${endDate}::date`
+        );
+      }
+
+      const dueRangeCond = dueDateConds.length === 2 ? and(...dueDateConds)! : dueDateConds[0];
+      const paidRangeCond = exists(
+        db.select({ one: sql`1` }).from(payments).where(and(...paidDateConds))
+      );
+
+      invoiceConditions.push(or(dueRangeCond, paidRangeCond)!);
     }
-    if (endDate) {
-      invoiceConditions.push(lte(invoices.dueDate, endDate));
-    }
+
     const invoiceJoinCondition = and(
       eq(invoices.enrollmentId, enrollments.id),
       ...invoiceConditions
     );
+
+    const toSaoPauloDateStr = (dt?: Date | string | null): string | null => {
+      if (!dt) return null;
+      const d = typeof dt === "string" ? new Date(dt) : dt;
+      if (Number.isNaN(d.getTime())) return null;
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Sao_Paulo",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(d);
+    };
+
+    const matchesPeriod = (dueDate: string, paidAt?: Date | string | null) => {
+      if (!startDate && !endDate) return true;
+      const dueOk =
+        (!startDate || dueDate >= startDate) && (!endDate || dueDate <= endDate);
+      if (dueOk) return true;
+      const paidIso = toSaoPauloDateStr(paidAt);
+      if (!paidIso) return false;
+      return (!startDate || paidIso >= startDate) && (!endDate || paidIso <= endDate);
+    };
 
     // 1. Agregação contábil por turma separando Mensalidades, Material e Origem (Plataforma vs Externo)
     const rawClassData = await db
@@ -61,7 +105,7 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
       .leftJoin(invoices, invoiceJoinCondition)
       .groupBy(classes.id, classes.name, classes.shift);
 
-    // 2. Busca detalhada dos alunos matriculados em cada turma
+    // 2. Busca detalhada dos alunos matriculados e pagamentos vinculados em cada turma
     const classesWithStudents = await db.query.classes.findMany({
       with: {
         enrollments: {
@@ -71,7 +115,11 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
                 guardian: true,
               },
             },
-            invoices: true,
+            invoices: {
+              with: {
+                payments: true,
+              },
+            },
           },
         },
       },
@@ -85,10 +133,32 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
           const st = en.student;
           const stInvoices = (en.invoices || []).filter((inv) => {
             if (inv.status === "CANCELLED") return false;
-            if (startDate && inv.dueDate < startDate) return false;
-            if (endDate && inv.dueDate > endDate) return false;
-            return true;
+            const latestPayment = inv.payments?.[0];
+            return matchesPeriod(inv.dueDate, latestPayment?.paidAt);
           });
+
+          for (const inv of stInvoices) {
+            const latestPayment = inv.payments?.[0];
+            const paidIso = toSaoPauloDateStr(latestPayment?.paidAt);
+            receivableRecords.push({
+              id: inv.id,
+              classId: rc.classId,
+              className: rc.className,
+              studentName: st.fullName,
+              guardianName: st.guardian?.fullName || "Responsável não informado",
+              invoiceType: inv.invoiceType,
+              installmentNumber: inv.installmentNumber,
+              totalInstallments: inv.totalInstallments,
+              dueDate: inv.dueDate,
+              paidAt: paidIso,
+              status: inv.status,
+              gateway: inv.gateway,
+              paymentMethod: latestPayment?.paymentMethod || null,
+              cardInstallments: latestPayment?.cardInstallments || null,
+              finalAmount: Number(inv.finalAmount || 0),
+              notes: inv.notes || null,
+            });
+          }
           const paidInvoices = stInvoices.filter((i) => i.status === "PAID");
           const paidCount = paidInvoices.length;
           const pendingCount = stInvoices.filter(
@@ -144,6 +214,12 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
         recoveryRate,
         studentsList,
       };
+    });
+
+    receivableRecords.sort((a, b) => {
+      const dateA = a.paidAt || a.dueDate;
+      const dateB = b.paidAt || b.dueDate;
+      return dateB.localeCompare(dateA);
     });
   } catch (error) {
     console.warn("Database not yet connected or seeded. Showing demo data.");
@@ -254,6 +330,7 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
 
       <FinancialReportByClass
         initialClasses={classFinancials}
+        receivableRecords={receivableRecords}
         initialStartDate={startDate}
         initialEndDate={endDate}
       />
