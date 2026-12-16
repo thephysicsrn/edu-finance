@@ -182,26 +182,50 @@ export function CarneDocument({ data }: CarneDocumentProps) {
             </h3>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px]">
-              {activeInvoices.map((inv) => (
-                <div
-                  key={inv.invoiceId}
-                  className={`p-2 rounded border text-center font-mono ${
-                    inv.status === "PAID"
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                      : "bg-slate-50 border-slate-200 text-slate-800"
-                  }`}
-                >
-                  <span className="block font-bold text-slate-600 text-[9px]">
-                    Parcela {inv.installmentNumber}/{inv.totalInstallments}
-                  </span>
-                  <span className="block font-semibold text-rose-700">
-                    {formatDate(inv.dueDate)}
-                  </span>
-                  <span className="block font-bold text-slate-900 mt-0.5">
-                    {formatCurrency(inv.finalAmount)}
-                  </span>
-                </div>
-              ))}
+              {activeInvoices.map((inv) => {
+                const isPaid = inv.status === "PAID";
+                return (
+                  <div
+                    key={inv.invoiceId}
+                    className={`relative overflow-hidden p-2 rounded border text-center font-mono ${
+                      isPaid
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                        : "bg-slate-50 border-slate-200 text-slate-800"
+                    }`}
+                  >
+                    {isPaid && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center select-none"
+                      >
+                        <span className="-rotate-12 text-lg font-black uppercase tracking-[0.2em] text-black/20">
+                          PAGO
+                        </span>
+                      </div>
+                    )}
+                    <div className="relative z-10">
+                      <span className="block font-bold text-slate-600 text-[9px]">
+                        {inv.installmentNumber === -1
+                          ? "Material"
+                          : inv.installmentNumber === 0
+                          ? "Matrícula"
+                          : `Parcela ${inv.installmentNumber}/${inv.totalInstallments}`}
+                      </span>
+                      <span className="block font-semibold text-rose-700">
+                        {formatDate(inv.dueDate)}
+                      </span>
+                      <span className="block font-bold text-slate-900 mt-0.5">
+                        {formatCurrency(inv.finalAmount)}
+                      </span>
+                      {isPaid && (
+                        <sub className="block text-[9px] font-black uppercase tracking-widest text-black/80 mt-0.5">
+                          PAGO
+                        </sub>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

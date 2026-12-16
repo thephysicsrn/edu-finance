@@ -79,9 +79,25 @@ export function CarneSlip({ slip }: CarneSlipProps) {
       ? "Tarde"
       : "Integral";
 
+  const isPaid = slip.status === "PAID";
+
   return (
-    <div className="relative bg-white border border-slate-300 rounded-lg p-3 my-3 shadow-2xs break-inside-avoid print:shadow-none print:border-slate-400 print:my-2 print:p-2 text-slate-900">
-      <div className="grid grid-cols-12 gap-3 items-stretch">
+    <div
+      className={`relative overflow-hidden border rounded-lg p-3 my-3 shadow-2xs break-inside-avoid print:shadow-none print:border-slate-400 print:my-2 print:p-2 text-slate-900 ${
+        isPaid ? "bg-emerald-50/35 border-emerald-300" : "bg-white border-slate-300"
+      }`}
+    >
+      {isPaid && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center select-none"
+        >
+          <span className="-rotate-12 text-5xl sm:text-6xl font-black uppercase tracking-[0.28em] text-black/15 border-4 border-black/15 px-6 py-1 rounded-xl">
+            PAGO
+          </span>
+        </div>
+      )}
+      <div className="relative z-10 grid grid-cols-12 gap-3 items-stretch">
         {/* ========================================================= */}
         {/* LADO ESQUERDO: CANHOTO DA ESCOLA / CONTROLE INTERNO (35%) */}
         {/* ========================================================= */}
@@ -181,6 +197,11 @@ export function CarneSlip({ slip }: CarneSlipProps) {
               </span>
             </div>
             <div className="flex items-center gap-2">
+              {isPaid && (
+                <span className="px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-black uppercase tracking-wider text-black/85">
+                  PAGO
+                </span>
+              )}
               <span className="font-mono text-xs font-bold text-slate-800">
                 Parcela {slip.installmentNumber.toString().padStart(2, "0")} de{" "}
                 {slip.totalInstallments.toString().padStart(2, "0")}
@@ -216,12 +237,21 @@ export function CarneSlip({ slip }: CarneSlipProps) {
             </div>
             <div className="border-l border-slate-200 pl-1.5 pt-1 border-t border-slate-200 bg-emerald-50/60 p-1 rounded">
               <span className="text-[9px] text-emerald-800 font-bold block uppercase">
-                {slip.discountAmount > 0 ? "Valor até Vencimento:" : "Valor a Pagar:"}
+                {isPaid
+                  ? "Valor Quitado:"
+                  : slip.discountAmount > 0
+                  ? "Valor até Vencimento:"
+                  : "Valor a Pagar:"}
               </span>
               <span className="font-black text-emerald-700 text-xs font-mono">
                 {formatCurrency(slip.finalAmount)}
               </span>
-              {slip.discountAmount > 0 && (
+              {isPaid && (
+                <sub className="block text-[9px] font-black uppercase tracking-widest text-black/80">
+                  PAGO
+                </sub>
+              )}
+              {slip.discountAmount > 0 && !isPaid && (
                 <span className="block text-[8px] text-slate-500 font-medium">
                   Após vencimento: {formatCurrency(slip.amount)}
                 </span>

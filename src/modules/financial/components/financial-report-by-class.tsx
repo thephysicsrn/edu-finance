@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Fragment } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -732,52 +732,97 @@ export function FinancialReportByClass({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredClasses.map((cf) => (
-                  <TableRow key={cf.classId} className="hover:bg-slate-50/80">
-                    <TableCell>
-                      <p className="font-bold text-slate-900 text-sm">{cf.className}</p>
-                      <p className="text-xs text-slate-500">
-                        Turno: {cf.shift === "MORNING" ? "Manhã" : cf.shift === "NIGHT" ? "Noite" : "Tarde"}
-                      </p>
-                    </TableCell>
+                {filteredClasses.map((cf) => {
+                  const classStudents = cf.studentsList || [];
+                  const colSpanCount = hasEnrollmentFee ? 9 : 8;
+                  return (
+                    <Fragment key={cf.classId}>
+                      <TableRow className="hover:bg-slate-50/80">
+                        <TableCell>
+                          <p className="font-bold text-slate-900 text-sm">{cf.className}</p>
+                          <p className="text-xs text-slate-500">
+                            Turno: {cf.shift === "MORNING" ? "Manhã" : cf.shift === "NIGHT" ? "Noite" : "Tarde"}
+                          </p>
+                        </TableCell>
 
-                    <TableCell className="text-center font-bold text-slate-800">
-                      {cf.enrollmentCount}
-                    </TableCell>
+                        <TableCell className="text-center font-bold text-slate-800">
+                          {cf.enrollmentCount}
+                        </TableCell>
 
-                    <TableCell className="text-right font-medium text-slate-700 text-xs">
-                      {formatCurrency(cf.totalTuition)}
-                    </TableCell>
+                        <TableCell className="text-right font-medium text-slate-700 text-xs">
+                          {formatCurrency(cf.totalTuition)}
+                        </TableCell>
 
-                    <TableCell className="text-right font-bold text-amber-800 text-xs bg-amber-50/30">
-                      {formatCurrency(cf.totalMaterial)}
-                    </TableCell>
+                        <TableCell className="text-right font-bold text-amber-800 text-xs bg-amber-50/30">
+                          {formatCurrency(cf.totalMaterial)}
+                        </TableCell>
 
-                    {hasEnrollmentFee && (
-                      <TableCell className="text-right font-medium text-slate-600 text-xs">
-                        {formatCurrency(cf.totalEnrollmentFee)}
-                      </TableCell>
-                    )}
+                        {hasEnrollmentFee && (
+                          <TableCell className="text-right font-medium text-slate-600 text-xs">
+                            {formatCurrency(cf.totalEnrollmentFee)}
+                          </TableCell>
+                        )}
 
-                    <TableCell className="text-right font-extrabold text-slate-900 text-xs">
-                      {formatCurrency(cf.totalExpected)}
-                    </TableCell>
+                        <TableCell className="text-right font-extrabold text-slate-900 text-xs">
+                          {formatCurrency(cf.totalExpected)}
+                        </TableCell>
 
-                    <TableCell className="text-right font-bold text-emerald-600 text-xs">
-                      {formatCurrency(cf.totalPaid)}
-                    </TableCell>
+                        <TableCell className="text-right font-bold text-emerald-600 text-xs">
+                          {formatCurrency(cf.totalPaid)}
+                        </TableCell>
 
-                    <TableCell className="text-right font-semibold text-rose-600 text-xs">
-                      {formatCurrency(cf.totalOverdue)}
-                    </TableCell>
+                        <TableCell className="text-right font-semibold text-rose-600 text-xs">
+                          {formatCurrency(cf.totalOverdue)}
+                        </TableCell>
 
-                    <TableCell className="text-center">
-                      <Badge variant={cf.recoveryRate >= 80 ? "success" : "warning"}>
-                        {cf.recoveryRate}%
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                        <TableCell className="text-center">
+                          <Badge variant={cf.recoveryRate >= 80 ? "success" : "warning"}>
+                            {cf.recoveryRate}%
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+
+                      {showStudentsBreakdown && classStudents.length > 0 && (
+                        <TableRow className="bg-slate-50/70 hover:bg-slate-50/70">
+                          <TableCell colSpan={colSpanCount} className="p-0">
+                            <div className="px-6 py-2.5 border-t border-slate-200/70">
+                              <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                Alunos de {cf.className} ({classStudents.length})
+                              </p>
+                              <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                                {classStudents.map((st, sIdx) => (
+                                  <div
+                                    key={`${cf.classId}-inline-st-${sIdx}`}
+                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px]"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-slate-900 truncate">
+                                        {st.studentName}
+                                      </p>
+                                      <p className="text-[10px] text-slate-500 truncate">
+                                        {st.paymentOrigin || "Asaas"} • {st.paidCount}/{st.invoicesCount} pagas
+                                      </p>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <span className="font-bold text-emerald-700 block">
+                                        {formatCurrency(st.paidAmount || 0)}
+                                      </span>
+                                      {(st.pendingAmount || 0) > 0 && (
+                                        <span className="text-[10px] text-slate-500 block">
+                                          Aberto: {formatCurrency(st.pendingAmount || 0)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
