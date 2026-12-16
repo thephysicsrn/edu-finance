@@ -37,9 +37,11 @@ export interface ClassFinancialDetail {
   enrollmentCount: number;
   totalTuition: number;        // Mensalidades (Serviço educacional)
   totalMaterial: number;       // Taxa de Material (Apostilas / didático discriminado)
-  totalEnrollmentFee: number;  // Taxa de matrícula
+  totalEnrollmentFee: number;  // Taxa de matrícula (exibida apenas se > 0)
   totalExpected: number;       // Soma total prevista
   totalPaid: number;           // Total recebido
+  totalPaidExternal?: number;  // Total quitado externamente (transição)
+  totalPaidPlatform?: number;  // Total recebido via Asaas / Balcão
   totalOverdue: number;        // Total em atraso
   recoveryRate: number;
   studentsList?: Array<{
@@ -47,6 +49,9 @@ export interface ClassFinancialDetail {
     guardianName: string;
     tuitionValue: number;
     materialValue: number;
+    paidAmount?: number;
+    pendingAmount?: number;
+    paymentOrigin?: string;
     invoicesCount: number;
     paidCount: number;
     pendingCount: number;
@@ -69,6 +74,7 @@ export function FinancialReportByClass({
   const pathname = usePathname();
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>("ALL");
   const [showStudentsBreakdown, setShowStudentsBreakdown] = useState<boolean>(true);
+  const [showEmptyClasses, setShowEmptyClasses] = useState<boolean>(false);
   const [startDateInput, setStartDateInput] = useState<string>(initialStartDate);
   const [endDateInput, setEndDateInput] = useState<string>(initialEndDate);
 
@@ -137,9 +143,15 @@ export function FinancialReportByClass({
       ? `Até ${formatDate(initialEndDate)}`
       : "Todo o período";
 
-  const filteredClasses = selectedClassFilter === "ALL"
-    ? initialClasses
-    : initialClasses.filter((c) => c.classId === selectedClassFilter);
+  const filteredClasses = initialClasses.filter((c) => {
+    if (selectedClassFilter !== "ALL") {
+      return c.classId === selectedClassFilter;
+    }
+    if (!showEmptyClasses) {
+      return c.totalExpected > 0 || c.enrollmentCount > 0 || (c.studentsList?.length || 0) > 0;
+    }
+    return true;
+  });
 
   // Totais Gerais Contábeis
   const grandExpected = filteredClasses.reduce((acc, c) => acc + c.totalExpected, 0);
@@ -147,8 +159,11 @@ export function FinancialReportByClass({
   const grandMaterial = filteredClasses.reduce((acc, c) => acc + c.totalMaterial, 0);
   const grandFee = filteredClasses.reduce((acc, c) => acc + c.totalEnrollmentFee, 0);
   const grandPaid = filteredClasses.reduce((acc, c) => acc + c.totalPaid, 0);
+  const grandPaidExternal = filteredClasses.reduce((acc, c) => acc + (c.totalPaidExternal || 0), 0);
+  const grandPaidPlatform = filteredClasses.reduce((acc, c) => acc + (c.totalPaidPlatform || 0), 0);
   const grandOverdue = filteredClasses.reduce((acc, c) => acc + c.totalOverdue, 0);
   const grandRate = grandExpected > 0 ? Math.round((grandPaid / grandExpected) * 100) : 0;
+  const hasEnrollmentFee = grandFee > 0;
 
   function handlePrintReport() {
     window.print();
@@ -176,12 +191,14 @@ export function FinancialReportByClass({
     const headers = [
       "Turma",
       "Turno",
-      "Alunos",
+      "Alunos Ativos",
       "Mensalidades (R$)",
       "Material Didático (R$)",
-      "Taxa Matrícula (R$)",
+      ...(hasEnrollmentFee ? ["Taxa Matrícula (R$)"] : []),
       "Total Previsto (R$)",
       "Total Pago (R$)",
+      "Pago Plataforma/Balcão (R$)",
+      "Pago Externo (R$)",
       "Total em Atraso (R$)",
       "Taxa Adimplência (%)",
     ];
@@ -195,9 +212,11 @@ export function FinancialReportByClass({
           c.enrollmentCount,
           formatNum(c.totalTuition),
           formatNum(c.totalMaterial),
-          formatNum(c.totalEnrollmentFee),
+          ...(hasEnrollmentFee ? [formatNum(c.totalEnrollmentFee)] : []),
           formatNum(c.totalExpected),
           formatNum(c.totalPaid),
+          formatNum(c.totalPaidPlatform || 0),
+          formatNum(c.totalPaidExternal || 0),
           formatNum(c.totalOverdue),
           escapeCell(`${c.recoveryRate}%`),
         ].join(";")
@@ -211,9 +230,11 @@ export function FinancialReportByClass({
         filteredClasses.reduce((acc, c) => acc + c.enrollmentCount, 0),
         formatNum(grandTuition),
         formatNum(grandMaterial),
-        formatNum(grandFee),
+        ...(hasEnrollmentFee ? [formatNum(grandFee)] : []),
         formatNum(grandExpected),
         formatNum(grandPaid),
+        formatNum(grandPaidPlatform),
+        formatNum(grandPaidExternal),
         formatNum(grandOverdue),
         escapeCell(`${grandRate}%`),
       ].join(";")
@@ -228,8 +249,11 @@ export function FinancialReportByClass({
               escapeCell(cls.className),
               escapeCell(st.studentName),
               escapeCell(st.guardianName),
+              escapeCell(st.paymentOrigin || "Asaas"),
               formatNum(st.tuitionValue),
               formatNum(st.materialValue),
+              formatNum(st.paidAmount || 0),
+              formatNum(st.pendingAmount || 0),
               st.paidCount,
               st.invoicesCount,
               escapeCell(st.pendingCount === 0 ? "Em dia" : `${st.pendingCount} pendente(s)`),
@@ -246,8 +270,11 @@ export function FinancialReportByClass({
             "Turma",
             "Aluno",
             "Responsável Legal",
+            "Origem Cobrança",
             "Mensalidade Curso (R$)",
             "Cota Material (R$)",
+            "Pago (R$)",
+            "Em Aberto (R$)",
             "Parcelas Pagas",
             "Total Parcelas",
             "Status",
@@ -481,6 +508,18 @@ export function FinancialReportByClass({
             <p className="text-[11px] text-emerald-700/80 mt-1 flex items-center gap-1 font-medium">
               <ArrowUpRight className="h-3.5 w-3.5" /> {grandRate}% do previsto realizado
             </p>
+            {(grandPaidExternal > 0 || grandPaidPlatform > 0) && (
+              <div className="text-[10px] text-slate-500 mt-1 space-y-0.5 pt-1 border-t border-slate-100">
+                <p className="flex justify-between">
+                  <span>Asaas / Balcão:</span>
+                  <span className="font-semibold text-slate-700">{formatCurrency(grandPaidPlatform)}</span>
+                </p>
+                <p className="flex justify-between">
+                  <span>Externo (Transição):</span>
+                  <span className="font-semibold text-emerald-700">{formatCurrency(grandPaidExternal)}</span>
+                </p>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -530,7 +569,16 @@ export function FinancialReportByClass({
                 Valores discriminados entre Mensalidades do Curso e Material Didático para fins contábeis e fiscais.
               </CardDescription>
             </div>
-            <div className="print:hidden">
+            <div className="print:hidden flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showEmptyClasses}
+                  onChange={(e) => setShowEmptyClasses(e.target.checked)}
+                  className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4 cursor-pointer"
+                />
+                <span className="font-medium">Mostrar turmas sem movimentação</span>
+              </label>
               <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
                 <input
                   type="checkbox"
@@ -558,7 +606,9 @@ export function FinancialReportByClass({
                     Taxa Material
                     <span className="block text-[10px] font-normal text-amber-700">Apostilas / Livros</span>
                   </TableHead>
-                  <TableHead className="text-right font-bold text-slate-900">Taxa Matrícula</TableHead>
+                  {hasEnrollmentFee && (
+                    <TableHead className="text-right font-bold text-slate-900">Taxa Matrícula</TableHead>
+                  )}
                   <TableHead className="text-right font-bold text-slate-900">Total Previsto</TableHead>
                   <TableHead className="text-right font-bold text-emerald-700">Total Pago</TableHead>
                   <TableHead className="text-right font-bold text-rose-700">Em Atraso</TableHead>
@@ -587,9 +637,11 @@ export function FinancialReportByClass({
                       {formatCurrency(cf.totalMaterial)}
                     </TableCell>
 
-                    <TableCell className="text-right font-medium text-slate-600 text-xs">
-                      {formatCurrency(cf.totalEnrollmentFee)}
-                    </TableCell>
+                    {hasEnrollmentFee && (
+                      <TableCell className="text-right font-medium text-slate-600 text-xs">
+                        {formatCurrency(cf.totalEnrollmentFee)}
+                      </TableCell>
+                    )}
 
                     <TableCell className="text-right font-extrabold text-slate-900 text-xs">
                       {formatCurrency(cf.totalExpected)}
@@ -648,9 +700,12 @@ export function FinancialReportByClass({
                         <TableRow className="text-xs">
                           <TableHead className="h-8">Aluno</TableHead>
                           <TableHead className="h-8">Responsável Legal</TableHead>
+                          <TableHead className="h-8">Origem</TableHead>
                           <TableHead className="h-8 text-right">Mensalidade Curso</TableHead>
                           <TableHead className="h-8 text-right text-amber-800">Cota Material</TableHead>
-                          <TableHead className="h-8 text-center">Faturas Pagas / Total</TableHead>
+                          <TableHead className="h-8 text-right text-emerald-700">Pago</TableHead>
+                          <TableHead className="h-8 text-right text-slate-700">Em Aberto</TableHead>
+                          <TableHead className="h-8 text-center">Parcelas</TableHead>
                           <TableHead className="h-8 text-center">Status</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -663,15 +718,33 @@ export function FinancialReportByClass({
                             <TableCell className="text-slate-600 py-2">
                               {st.guardianName}
                             </TableCell>
+                            <TableCell className="py-2">
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] ${
+                                  st.paymentOrigin?.includes("Externo")
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-blue-50 text-blue-700 border-blue-200"
+                                }`}
+                              >
+                                {st.paymentOrigin || "Asaas"}
+                              </Badge>
+                            </TableCell>
                             <TableCell className="text-right font-medium text-slate-800 py-2">
                               {formatCurrency(st.tuitionValue)}
                             </TableCell>
                             <TableCell className="text-right font-bold text-amber-700 py-2">
                               {formatCurrency(st.materialValue)}
                             </TableCell>
+                            <TableCell className="text-right font-bold text-emerald-700 py-2">
+                              {formatCurrency(st.paidAmount || 0)}
+                            </TableCell>
+                            <TableCell className="text-right font-medium text-slate-700 py-2">
+                              {formatCurrency(st.pendingAmount || 0)}
+                            </TableCell>
                             <TableCell className="text-center py-2">
                               <span className="font-semibold text-emerald-700">{st.paidCount}</span>
-                              <span className="text-slate-400"> / {st.invoicesCount} parcelas</span>
+                              <span className="text-slate-400"> / {st.invoicesCount}</span>
                             </TableCell>
                             <TableCell className="text-center py-2">
                               <Badge

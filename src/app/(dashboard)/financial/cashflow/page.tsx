@@ -40,7 +40,7 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
       ...invoiceConditions
     );
 
-    // 1. Agregação contábil por turma separando Mensalidades e Taxa de Material no período
+    // 1. Agregação contábil por turma separando Mensalidades, Material e Origem (Plataforma vs Externo)
     const rawClassData = await db
       .select({
         classId: classes.id,
@@ -51,8 +51,10 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
         totalMaterial: sql<number>`coalesce(sum(case when ${invoices.invoiceType} = 'MATERIAL' then ${invoices.finalAmount}::numeric else coalesce(${invoices.materialAmount}::numeric, 0) end), 0)::float`,
         totalEnrollmentFee: sql<number>`coalesce(sum(case when ${invoices.invoiceType} = 'ENROLLMENT_FEE' then ${invoices.finalAmount}::numeric else 0 end), 0)::float`,
         totalPaid: sql<number>`coalesce(sum(case when ${invoices.status} = 'PAID' then ${invoices.finalAmount}::numeric else 0 end), 0)::float`,
+        totalPaidExternal: sql<number>`coalesce(sum(case when ${invoices.status} = 'PAID' and ${invoices.gateway} = 'EXTERNAL_PAYMENT' then ${invoices.finalAmount}::numeric else 0 end), 0)::float`,
+        totalPaidPlatform: sql<number>`coalesce(sum(case when ${invoices.status} = 'PAID' and ${invoices.gateway} != 'EXTERNAL_PAYMENT' then ${invoices.finalAmount}::numeric else 0 end), 0)::float`,
         totalOverdue: sql<number>`coalesce(sum(case when ${invoices.status} = 'OVERDUE' or (${invoices.status} = 'PENDING' and ${invoices.dueDate} < current_date) then ${invoices.finalAmount}::numeric else 0 end), 0)::float`,
-        enrollmentCount: sql<number>`count(distinct ${enrollments.id})::int`,
+        enrollmentCount: sql<number>`count(distinct case when ${enrollments.status} = 'ACTIVE' then ${enrollments.id} end)::int`,
       })
       .from(classes)
       .leftJoin(enrollments, eq(enrollments.classId, classes.id))
@@ -77,38 +79,63 @@ export default async function CashflowReportPage({ searchParams }: CashflowRepor
 
     classFinancials = rawClassData.map((rc) => {
       const clsFull = classesWithStudents.find((c) => c.id === rc.classId);
-      const studentsList = (clsFull?.enrollments || []).map((en) => {
-        const st = en.student;
-        const stInvoices = (en.invoices || []).filter((inv) => {
-          if (inv.status === "CANCELLED") return false;
-          if (startDate && inv.dueDate < startDate) return false;
-          if (endDate && inv.dueDate > endDate) return false;
-          return true;
-        });
-        const paidCount = stInvoices.filter((i) => i.status === "PAID").length;
-        const pendingCount = stInvoices.filter(
-          (i) => i.status === "PENDING" || i.status === "OVERDUE"
-        ).length;
+      const studentsList = (clsFull?.enrollments || [])
+        .filter((en) => en.status === "ACTIVE" || (en.invoices || []).some((i) => i.status !== "CANCELLED"))
+        .map((en) => {
+          const st = en.student;
+          const stInvoices = (en.invoices || []).filter((inv) => {
+            if (inv.status === "CANCELLED") return false;
+            if (startDate && inv.dueDate < startDate) return false;
+            if (endDate && inv.dueDate > endDate) return false;
+            return true;
+          });
+          const paidInvoices = stInvoices.filter((i) => i.status === "PAID");
+          const paidCount = paidInvoices.length;
+          const pendingCount = stInvoices.filter(
+            (i) => i.status === "PENDING" || i.status === "OVERDUE"
+          ).length;
 
-        const tuitionVal = stInvoices
-          .filter((i) => i.invoiceType === "TUITION")
-          .reduce((acc, curr) => acc + Number(curr.tuitionAmount || curr.finalAmount), 0);
-        const materialVal = stInvoices.reduce(
-          (acc, curr) => acc + Number(curr.materialAmount || (curr.invoiceType === "MATERIAL" ? curr.finalAmount : 0)),
-          0
-        );
+          const tuitionVal = stInvoices
+            .filter((i) => i.invoiceType === "TUITION")
+            .reduce((acc, curr) => acc + Number(curr.tuitionAmount || curr.finalAmount), 0);
+          const materialVal = stInvoices.reduce(
+            (acc, curr) =>
+              acc + Number(curr.materialAmount || (curr.invoiceType === "MATERIAL" ? curr.finalAmount : 0)),
+            0
+          );
+          const paidAmount = paidInvoices.reduce((acc, curr) => acc + Number(curr.finalAmount), 0);
+          const pendingAmount = stInvoices
+            .filter((i) => i.status === "PENDING" || i.status === "OVERDUE")
+            .reduce((acc, curr) => acc + Number(curr.finalAmount), 0);
 
-        return {
-          studentName: st.fullName,
-          guardianName: st.guardian?.fullName || "Responsável não informado",
-          tuitionValue: tuitionVal,
-          materialValue: materialVal,
-          invoicesCount: stInvoices.length,
-          paidCount,
-          pendingCount,
-          status: en.status,
-        };
-      });
+          const hasExternal = stInvoices.some((i) => i.gateway === "EXTERNAL_PAYMENT");
+          const hasAsaas = stInvoices.some((i) => i.gateway?.startsWith("ASAAS"));
+          const paymentOrigin =
+            hasExternal && hasAsaas
+              ? "Misto (Externo + Asaas)"
+              : hasExternal
+              ? "Pagamento Externo"
+              : hasAsaas
+              ? "Asaas (Boleto/PIX)"
+              : stInvoices.some((i) => i.gateway === "SCHOOL_DESK")
+              ? "Balcão Escola"
+              : "Interno";
+
+          return {
+            studentName: st.fullName,
+            guardianName: st.guardian?.fullName || "Responsável não informado",
+            tuitionValue: tuitionVal,
+            materialValue: materialVal,
+            paidAmount,
+            pendingAmount,
+            paymentOrigin,
+            invoicesCount: stInvoices.length,
+            paidCount,
+            pendingCount,
+            status: en.status,
+          };
+        })
+        .filter((s) => !(startDate || endDate) || s.invoicesCount > 0);
 
       const recoveryRate = rc.totalExpected > 0 ? Math.round((rc.totalPaid / rc.totalExpected) * 100) : 0;
 
