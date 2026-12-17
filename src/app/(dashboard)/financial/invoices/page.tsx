@@ -13,7 +13,7 @@ export default async function InvoicesPage() {
   try {
     invoiceList = await db.query.invoices.findMany({
       orderBy: [desc(invoices.dueDate)],
-      limit: 100,
+      limit: 2000,
       with: {
         student: true,
         enrollment: {

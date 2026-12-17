@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { guardians, students, enrollments, classes, invoices } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, ilike } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import {
   GuardianPortalClient,
@@ -29,7 +29,7 @@ export default async function GuardianPortalPage() {
     let guardianRecord = null;
     if (user.email) {
       guardianRecord = await db.query.guardians.findFirst({
-        where: eq(guardians.email, user.email),
+        where: ilike(guardians.email, user.email.trim()),
       });
     }
 

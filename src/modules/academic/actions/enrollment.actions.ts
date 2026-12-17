@@ -163,7 +163,7 @@ export async function createEnrollmentAction(
           .set({
             fullName: data.guardian.fullName,
             phone: data.guardian.phone,
-            email: data.guardian.email,
+            email: data.guardian.email.trim().toLowerCase(),
             relationship: data.guardian.relationship,
             address: data.guardian.address || existingGuardian.address,
             updatedAt: new Date(),
@@ -175,7 +175,7 @@ export async function createEnrollmentAction(
           .values({
             fullName: data.guardian.fullName,
             cpf: data.guardian.cpf,
-            email: data.guardian.email,
+            email: data.guardian.email.trim().toLowerCase(),
             phone: data.guardian.phone,
             relationship: data.guardian.relationship,
             address: data.guardian.address,
