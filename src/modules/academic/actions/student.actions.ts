@@ -11,7 +11,7 @@ import {
   classTransfers,
   users,
 } from "@/db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -77,14 +77,20 @@ export async function updateStudentAction(input: UpdateStudentInput) {
         })
         .where(eq(students.id, validated.studentId));
 
-      // 2. Se houver responsável vinculado, atualiza dados do responsável
+      // 2. Se houver responsável vinculado, atualiza dados do responsável (sempre normalizando e-mail)
       if (validated.guardian && validated.guardian.id) {
+        const previousGuardian = await tx.query.guardians.findFirst({
+          where: eq(guardians.id, validated.guardian.id),
+          columns: { email: true },
+        });
+        const normalizedGuardianEmail = validated.guardian.email.trim().toLowerCase();
+
         await tx
           .update(guardians)
           .set({
             fullName: validated.guardian.fullName,
-            cpf: validated.guardian.cpf,
-            email: validated.guardian.email,
+            cpf: validated.guardian.cpf.replace(/\D/g, ""),
+            email: normalizedGuardianEmail,
             phone: validated.guardian.phone,
             relationship: validated.guardian.relationship,
             address: validated.guardian.address || null,
@@ -92,16 +98,16 @@ export async function updateStudentAction(input: UpdateStudentInput) {
           })
           .where(eq(guardians.id, validated.guardian.id));
 
-        // Se houver usuário do portal cadastrado para este responsável, sincroniza nome e e-mail
-        if (validated.guardian.email) {
-          await tx
-            .update(users)
-            .set({
-              name: validated.guardian.fullName,
-              updatedAt: new Date(),
-            })
-            .where(eq(users.email, validated.guardian.email.toLowerCase().trim()));
-        }
+        // Se houver usuário do portal cadastrado para este responsável, sincroniza nome e novo e-mail
+        const lookupEmail = (previousGuardian?.email || normalizedGuardianEmail).trim().toLowerCase();
+        await tx
+          .update(users)
+          .set({
+            name: validated.guardian.fullName,
+            email: normalizedGuardianEmail,
+            updatedAt: new Date(),
+          })
+          .where(and(ilike(users.email, lookupEmail), eq(users.role, "GUARDIAN")));
       }
 
       // 3. Atualiza a Data Oficial da Matrícula (caso editada)
@@ -362,7 +368,7 @@ export async function deleteStudentPermanentlyAction(studentId: string) {
           if (guardianEmail) {
             await tx
               .delete(users)
-              .where(and(eq(users.email, guardianEmail), eq(users.role, "GUARDIAN")));
+              .where(and(ilike(users.email, guardianEmail), eq(users.role, "GUARDIAN")));
           }
         }
       }

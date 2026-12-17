@@ -2,7 +2,7 @@ import NextAuth, { type DefaultSession } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { db } from "@/db";
 import { users, guardians } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, ilike } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
 declare module "next-auth" {
@@ -54,7 +54,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           }
 
           const user = await db.query.users.findFirst({
-            where: eq(users.email, targetEmail),
+            where: ilike(users.email, targetEmail),
           });
 
           if (!user || !user.passwordHash || !user.isActive) {

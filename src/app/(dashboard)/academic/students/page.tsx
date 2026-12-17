@@ -35,7 +35,7 @@ export default async function StudentsPage({
             },
           },
         },
-        limit: 500,
+        limit: 2000,
       }),
       db.query.classes.findMany({
         with: {

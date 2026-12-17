@@ -499,7 +499,6 @@ export class BillingGatewayService {
         inArray(invoices.status, ["PENDING", "OVERDUE"]),
         sql`${invoices.gatewayInvoiceId} is not null`
       ),
-      limit: 1000,
     });
 
     if (targetInvoices.length === 0) {
