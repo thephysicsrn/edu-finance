@@ -143,7 +143,7 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
               { name: "Cursos e Turmas", href: "/academic/classes", icon: BookOpen },
               { name: "Diário de Frequência", href: "/academic/attendance", icon: CalendarCheck },
               ...(role === "ADMIN" || role === "SECRETARY"
-                ? [{ name: "Lista de Presença (PDF)", href: "/academic/attendance/print", icon: Printer }]
+                ? [{ name: "Lista de Presença", href: "/academic/attendance/print", icon: Printer }]
                 : []),
             ],
           },
