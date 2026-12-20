@@ -18,6 +18,7 @@ import {
   Server,
   Printer,
   ClipboardList,
+  KeyRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EduFinanceLogo } from "@/components/shared/logo";
@@ -157,6 +158,20 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
                     ...(role === "ADMIN"
                       ? [{ name: "Relatório de Fluxo", href: "/financial/cashflow", icon: TrendingUp }]
                       : []),
+                  ],
+                },
+              ]
+            : []),
+          ...(role === "ADMIN" || role === "SECRETARY"
+            ? [
+                {
+                  category: "Administração & Acessos",
+                  items: [
+                    {
+                      name: "Acessos e Senhas",
+                      href: "/admin/access",
+                      icon: KeyRound,
+                    },
                   ],
                 },
               ]
