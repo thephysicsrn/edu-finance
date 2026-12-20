@@ -506,16 +506,19 @@ export class BillingGatewayService {
     }
 
     let updatedCount = 0;
+    const BATCH_SIZE = 8;
 
-    for (const inv of targetInvoices) {
-      if (!inv.gatewayInvoiceId) continue;
+    const syncSingleInvoice = async (
+      inv: (typeof targetInvoices)[number]
+    ): Promise<{ invoiceId: string; oldStatus: string; newStatus: string } | null> => {
+      if (!inv.gatewayInvoiceId) return null;
 
       const account: "CALL" | "PARTNER" = inv.gateway?.includes("PARTNER") ? "PARTNER" : "CALL";
 
       if (AsaasService.isConfigured(account) && inv.gatewayInvoiceId.startsWith("pay_")) {
         try {
           const asaasPayment = await AsaasService.getPayment(inv.gatewayInvoiceId, account);
-          if (!asaasPayment) continue;
+          if (!asaasPayment) return null;
 
           const asaasStatus = asaasPayment.status?.toUpperCase();
 
@@ -562,9 +565,7 @@ export class BillingGatewayService {
               }
             });
 
-            details.push({ invoiceId: inv.id, oldStatus: inv.status, newStatus: "PAID" });
-            updatedCount++;
-            continue;
+            return { invoiceId: inv.id, oldStatus: inv.status, newStatus: "PAID" };
           }
 
           // Atrasada no Asaas
@@ -578,9 +579,7 @@ export class BillingGatewayService {
               })
               .where(eq(invoices.id, inv.id));
 
-            details.push({ invoiceId: inv.id, oldStatus: "PENDING", newStatus: "OVERDUE" });
-            updatedCount++;
-            continue;
+            return { invoiceId: inv.id, oldStatus: "PENDING", newStatus: "OVERDUE" };
           }
 
           // Cancelada/Estornada no Asaas
@@ -597,9 +596,7 @@ export class BillingGatewayService {
               })
               .where(eq(invoices.id, inv.id));
 
-            details.push({ invoiceId: inv.id, oldStatus: inv.status, newStatus: "CANCELLED" });
-            updatedCount++;
-            continue;
+            return { invoiceId: inv.id, oldStatus: inv.status, newStatus: "CANCELLED" };
           }
 
           // Apenas atualiza carimbo de sincronização
@@ -623,7 +620,20 @@ export class BillingGatewayService {
             })
             .where(eq(invoices.id, inv.id));
 
-          details.push({ invoiceId: inv.id, oldStatus: "PENDING", newStatus: "OVERDUE" });
+          return { invoiceId: inv.id, oldStatus: "PENDING", newStatus: "OVERDUE" };
+        }
+      }
+
+      return null;
+    };
+
+    for (let i = 0; i < targetInvoices.length; i += BATCH_SIZE) {
+      const batch = targetInvoices.slice(i, i + BATCH_SIZE);
+      const results = await Promise.allSettled(batch.map((inv) => syncSingleInvoice(inv)));
+
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value) {
+          details.push(res.value);
           updatedCount++;
         }
       }
