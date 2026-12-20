@@ -137,6 +137,10 @@ export default async function AccessManagementPage() {
         records={records}
         currentUserRole={role}
         currentUserId={session.user.id}
+        isTiUser={
+          session.user.email?.trim().toLowerCase() === "contato@edugrad.com.br" ||
+          session.user.email?.trim().toLowerCase() === "ti@edfinance.com.br"
+        }
       />
     </div>
   );

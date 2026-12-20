@@ -8,6 +8,11 @@ import { randomInt } from "crypto";
 import { eq, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
+function isTiEmail(email?: string | null): boolean {
+  const normalized = email?.trim().toLowerCase();
+  return normalized === "contato@edugrad.com.br" || normalized === "ti@edfinance.com.br";
+}
+
 function generateTempPassword(): string {
   const num = randomInt(1000, 9999);
   return `Call@${num}`;
@@ -39,10 +44,13 @@ export async function resetUserPasswordAction(input: {
       return { success: false, error: "Usuário não encontrado." };
     }
 
-    if (targetUser.role === "ADMIN" && currentRole !== "ADMIN") {
+    if (
+      (targetUser.role === "ADMIN" || targetUser.role === "SECRETARY") &&
+      !isTiEmail(session.user.email)
+    ) {
       return {
         success: false,
-        error: "Somente administradores podem redefinir a senha de outro administrador.",
+        error: "Somente a equipe de TI pode redefinir a senha de usuários da Secretaria ou Administração.",
       };
     }
 
@@ -112,10 +120,13 @@ export async function toggleUserActiveAction(input: {
       return { success: false, error: "Usuário não encontrado." };
     }
 
-    if (targetUser.role === "ADMIN" && currentRole !== "ADMIN") {
+    if (
+      (targetUser.role === "ADMIN" || targetUser.role === "SECRETARY") &&
+      !isTiEmail(session.user.email)
+    ) {
       return {
         success: false,
-        error: "Somente administradores podem alterar o acesso de outro administrador.",
+        error: "Somente a equipe de TI pode alterar o acesso de usuários da Secretaria ou Administração.",
       };
     }
 

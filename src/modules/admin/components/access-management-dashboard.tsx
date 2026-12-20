@@ -51,6 +51,7 @@ interface AccessManagementDashboardProps {
   records: AccessRecordItem[];
   currentUserRole: "ADMIN" | "SECRETARY" | "TEACHER" | "GUARDIAN";
   currentUserId: string;
+  isTiUser: boolean;
 }
 
 type FilterTab = "GUARDIANS" | "ISSUES" | "STAFF" | "ALL";
@@ -59,6 +60,7 @@ export function AccessManagementDashboard({
   records,
   currentUserRole,
   currentUserId,
+  isTiUser,
 }: AccessManagementDashboardProps) {
   const router = useRouter();
   const [search, setSearch] = useState("");
@@ -382,7 +384,8 @@ export function AccessManagementDashboard({
               ) : (
                 filteredRecords.map((rec) => {
                   const isBusy = loadingKey === rec.key;
-                  const canManageAdmin = rec.role !== "ADMIN" || currentUserRole === "ADMIN";
+                  const isAdminOrSecretary = rec.role === "ADMIN" || rec.role === "SECRETARY";
+                  const canManageRecord = !isAdminOrSecretary || isTiUser;
                   const isSelf = rec.userId === currentUserId;
 
                   return (
@@ -428,7 +431,14 @@ export function AccessManagementDashboard({
                             </button>
                           )}
 
-                          {rec.userId && canManageAdmin && (
+                          {rec.userId && !canManageRecord && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-500">
+                              <Shield className="h-3 w-3" />
+                              Somente TI
+                            </span>
+                          )}
+
+                          {rec.userId && canManageRecord && (
                             <>
                               <button
                                 type="button"
