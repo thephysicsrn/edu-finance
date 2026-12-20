@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Server,
   Printer,
+  ClipboardList,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EduFinanceLogo } from "@/components/shared/logo";
@@ -132,7 +133,10 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
             category: "Módulo Acadêmico",
             items: [
               ...(role !== "TEACHER"
-                ? [{ name: "Nova Matrícula", href: "/academic/enrollments/new", icon: UserPlus }]
+                ? [
+                    { name: "Nova Matrícula", href: "/academic/enrollments/new", icon: UserPlus },
+                    { name: "Cadastro p/ Chamada", href: "/academic/attendance-students", icon: ClipboardList },
+                  ]
                 : []),
               { name: "Alunos & Cadastros", href: "/academic/students", icon: Users },
               { name: "Cursos e Turmas", href: "/academic/classes", icon: BookOpen },
