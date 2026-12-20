@@ -135,7 +135,7 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
               ...(role !== "TEACHER"
                 ? [
                     { name: "Nova Matrícula", href: "/academic/enrollments/new", icon: UserPlus },
-                    { name: "Cadastro p/ Chamada", href: "/academic/attendance-students", icon: ClipboardList },
+                    { name: "Cadastro Avulso", href: "/academic/attendance-students", icon: ClipboardList },
                   ]
                 : []),
               { name: "Alunos & Cadastros", href: "/academic/students", icon: Users },

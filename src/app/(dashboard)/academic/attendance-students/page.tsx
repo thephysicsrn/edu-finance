@@ -80,7 +80,7 @@ export default async function AttendanceStudentsPage() {
     <div className="space-y-6 p-4 md:p-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Cadastro para Chamada (Sem Financeiro)
+          Cadastro Avulso (Sem Financeiro)
         </h1>
         <p className="mt-1 text-sm text-slate-600">
           Cadastre alunos em turmas sem gestão financeira para emissão da lista de frequência e assinatura.
